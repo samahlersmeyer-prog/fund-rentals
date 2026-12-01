@@ -458,7 +458,7 @@
       "beds": 1,
       "baths": 1,
       "sqft": 600,
-      "status": "leased",
+      "status": "available",
       "availableDate": null,
       "description": "Easy-living 1-bedroom home with a garage and off-street parking. Includes a dishwasher and a washer and dryer.",
       "photos": [
@@ -473,7 +473,7 @@
         "14IJqxgf9DEGr-RMcX2OeSNhsIn4IxnNi",
         "1G_L5Vfmw3VLXPY_0c9UhUNntETjD1mZX"
       ],
-      "askingRent": null,
+      "askingRent": 1175,
       "zillowUrl": "",
       "features": [
         "Washer & dryer in unit",
