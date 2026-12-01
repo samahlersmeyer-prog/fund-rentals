@@ -57,6 +57,7 @@
   try { tab = sessionStorage.getItem("ownerTab") || tab; } catch (e) {}
   // Four tabs: Today, Rentals, Deals, Money. Older names (bookmarks, buttons) land on the tab that now holds them.
   var rentalsSub = "rent";
+  var LEADS_ALL = false;
   try { rentalsSub = sessionStorage.getItem("rentalsSub") || rentalsSub; } catch (e) {}
   function showSub(id) {
     rentalsSub = id;
@@ -260,7 +261,8 @@
     var billsWaiting = ((d.utilities && d.utilities.bills) || []).filter(function (b) { return !b.status; }).length;
     PEOPLE.d = d; PEOPLE.units = units;
     var dueNow = (d.contacts || []).filter(function (c) { return c.followUp && c.followUp <= todayYmd() && c.stage !== "Lost"; });
-    var tenantBadge = (d.tenantInbox || []).filter(function (m) { return m.status !== "Handled"; }).length + rentLate;
+    var newLeads = zillowLeads(d).filter(function (c) { return c.stage === "New"; }).length;
+    var tenantBadge = (d.tenantInbox || []).filter(function (m) { return m.status !== "Handled"; }).length + rentLate + newLeads;
     var dealBadge = dealsNeedingLook + dueNow.filter(function (c) { return c.type !== "Prospect"; }).length;
     tab = TAB_MOVED[tab] || tab;
     var TABS = [["today", "Today", nowCount], ["rentals", "Rentals", tenantBadge], ["deals", "Deals", dealBadge], ["money", "Money", billsWaiting], ["growth", "Growth", d.codeVersion === SERVER_VERSION ? 0 : "!"]];
@@ -293,7 +295,8 @@
     var waitingMsgs = (d.tenantInbox || []).filter(function (m) { return m.status !== "Handled"; }).length;
     var subBtn = function (id, label, n) { return '<button type="button" data-sub="' + id + '" aria-pressed="' + (rentalsSub === id) + '">' + label + (n ? ' <span class="badge">' + n + "</span>" : "") + "</button>"; };
     html += panel("rentals");
-    html += '<div class="subnav seg" role="group" aria-label="Rentals view">' + subBtn("rent", "Rent", rentLate) + subBtn("homes", "Homes") + subBtn("msgs", "Messages", waitingMsgs) + "</div>";
+    html += '<div class="subnav seg" role="group" aria-label="Rentals view">' + subBtn("rent", "Rent", rentLate) + subBtn("homes", "Homes") + subBtn("msgs", "Messages", waitingMsgs) + subBtn("leads", "Leads", newLeads) + "</div>";
+    html += '<div class="sub-view" data-view="leads"' + (rentalsSub === "leads" ? "" : " hidden") + ">" + leadsCard(d) + "</div>";
     html += '<div class="sub-view" data-view="rent"' + (rentalsSub === "rent" ? "" : " hidden") + ">" + rentCard(d, false) + "</div>";
     html += '<div class="sub-view" data-view="msgs"' + (rentalsSub === "msgs" ? "" : " hidden") + ">" + inboxCard(d) + tenantHubCard(d);
     html += '<details class="card auto-box" id="autoBox"' + (autoOpen ? " open" : "") + '><summary><h2>Automatic texts</h2><span class="m">Rent reminders, renewal texts and auto-replies on the tenant line</span></summary><div id="textsBox">' + textsHtml() + "</div></details></div>";
@@ -454,6 +457,15 @@
     var mk = t.closest("[data-rent-mark]");
     if (mk) { rentDialog(mk); return; }
     if (t.closest("[data-close-dlg]")) { var dd = t.closest("dialog"); if (dd) dd.close(); return; }
+    var la = t.closest("[data-leads-all]");
+    if (la) { LEADS_ALL = la.getAttribute("data-leads-all") === "1"; if (LAST) { var y2 = window.scrollY; render(LAST); window.scrollTo(0, y2); } return; }
+    var zs = t.closest("[data-zillow-scan]");
+    if (zs) {
+      zs.disabled = true; zs.textContent = "Checking…";
+      FundAPI.run.withSuccessHandler(function (r) { toast(r.message || "Done."); load(); })
+        .withFailureHandler(function (err) { zs.disabled = false; zs.textContent = "Check Zillow now"; toast(errText(err)); }).scanZillowNow();
+      return;
+    }
     var sc = t.closest("[data-rent-scan]");
     if (sc) {
       sc.disabled = true; sc.textContent = "Checking…";
@@ -1525,6 +1537,15 @@
         { order: -ageH, html: true });
     });
 
+    // New Zillow leads nobody has answered yet
+    zillowLeads(d).filter(function (c) { return c.stage === "New"; }).forEach(function (c) {
+      var last = c.lastMsg || {};
+      var ageH = last.when ? Math.max(0, Math.round((Date.now() - new Date(last.when)) / 36e5)) : 0;
+      add(ageH >= 24 ? 0 : 1, "New Zillow lead", c.name + (c.property ? " · " + c.property : ""),
+        [esc(String(last.note || "").slice(0, 180)), ageH < 1 ? "just now" : ageH < 24 ? ageH + "h ago" : Math.round(ageH / 24) + "d ago"],
+        '<button type="button" class="act primary" data-person="c:' + esc(c.id) + '">Open</button>', { order: -ageH, html: true });
+    });
+
     // Follow-ups on deal contacts (applicants go through Zillow now)
     (d.contacts || []).filter(function (c) { return c.followUp && c.stage !== "Lost" && c.type !== "Prospect"; }).forEach(function (c) {
       var dd = daysTo(c.followUp);
@@ -2416,7 +2437,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-11-24f"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-01a"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -3107,6 +3128,34 @@
     return h;
   }
   // Every tenant text, call and voicemail on the line, newest first. Reply opens their conversation.
+  // Zillow leads: applicants the server files from Zillow's emails (Source "Zillow"), newest message first.
+  function zillowLeads(d) {
+    var log = d.contactLog || [];
+    return (d.contacts || []).filter(function (c) { return c.type === "Prospect" && c.source === "Zillow"; }).map(function (c) {
+      var msgs = log.filter(function (l) { return l.id === c.id && l.by === "Zillow"; });
+      return Object.assign({}, c, { lastMsg: msgs[0] || null, msgCount: msgs.length });
+    }).sort(function (a, b) { return String((b.lastMsg || {}).when || b.updated).localeCompare(String((a.lastMsg || {}).when || a.updated)); });
+  }
+  function leadsCard(d) {
+    var z = d.zillow || {}, all = zillowLeads(d);
+    var active = all.filter(function (c) { return c.stage !== "Lost" && c.stage !== "Leased"; });
+    var list = LEADS_ALL ? all : active;
+    var h = '<section class="card ib"><div class="th-head"><div><h2>Zillow leads</h2><p class="sub">Every renter who messages or applies on Zillow, read from your Gmail every 15 minutes. Zillow doesn\'t share phone numbers: once you have one, add it under <b>Edit details</b>.</p></div>' +
+      '<div class="seg" role="group" aria-label="Show"><button type="button" data-leads-all="0" aria-pressed="' + !LEADS_ALL + '">Active ' + active.length + '</button><button type="button" data-leads-all="1" aria-pressed="' + LEADS_ALL + '">All</button></div></div>';
+    h += '<div class="acts" style="margin:0 0 12px"><button type="button" class="act" data-zillow-scan>Check Zillow now</button><a class="act" href="https://www.zillow.com/rental-manager/inbox" target="_blank" rel="noopener">Zillow inbox</a>' +
+      (z.lastScan ? '<span class="m" style="align-self:center">Last checked ' + esc(whenTxt(z.lastScan)) + (z.result ? " · " + esc(z.result) : "") + "</span>" : "") + "</div>";
+    if (!list.length) return h + '<p class="empty">' + (all.length ? "No active leads. Tap All to see past ones." : "No Zillow leads yet. They show up here within 15 minutes of reaching your Gmail.") + "</p></section>";
+    return h + '<ul class="tx-list">' + list.map(function (c) {
+      var last = c.lastMsg || {}, fresh = c.stage === "New";
+      return '<li class="ib-row' + (fresh ? " new" : "") + '"><div class="tx-meta">' + '<span class="pill ' + (fresh ? "mid" : "plain") + '">' + esc(c.stage || "New") + "</span> <b>" + esc(c.name) + "</b>" +
+        (c.property ? " · " + esc(c.property) : "") + (last.when ? " · " + esc(whenTxt(last.when)) : "") + (c.msgCount > 1 ? " · " + c.msgCount + " messages" : "") + "</div>" +
+        (last.note ? '<div class="tx-msg">' + esc(last.note) + "</div>" : "") + (c.tags ? '<p class="m">' + esc(c.tags) + "</p>" : "") +
+        '<div class="acts"><button type="button" class="act primary" data-person="c:' + esc(c.id) + '">Open</button>' +
+        (c.phone ? '<a class="act" href="tel:' + esc(digits(c.phone)) + '">' + IC.call + "Call</a>" : "") +
+        (c.email ? '<a class="act" href="mailto:' + esc(c.email) + '">' + IC.mail + "Reply by email</a>" : "") + "</div></li>";
+    }).join("") + "</ul></section>";
+  }
+
   function inboxCard(d) {
     var unitBy = {}; (d.portfolio && d.portfolio.units || []).forEach(function (u) { unitBy[u.id] = u; });
     var all = (d.tenantInbox || []).slice().sort(function (a, b) { return String(b.when).localeCompare(String(a.when)); });
