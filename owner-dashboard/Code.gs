@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-11-24f';
+const CODE_VERSION = '2026-12-01a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -137,6 +137,9 @@ const CONFIG = {
   // Rent counts as late this many days after the due day.
   RENT_GRACE_DAYS: 3,
 
+  // Zillow renter messages (inquiries, tour requests, replies). Each renter writes from their own @convo.zillow.com address.
+  ZILLOW_SEARCH: 'from:convo.zillow.com newer_than:21d',
+
   BILL_SEARCH: 'newer_than:45d -in:chats ("amount due" OR "total due" OR "balance due" OR "your bill" OR "bill is ready" OR "statement is ready" OR "payment due" OR "new bill")',
 };
 // Secrets never go in this file (the repo is public). They live in Apps Script:
@@ -168,6 +171,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 // What a signed-in owner's page may call, by name.
 const OWNER_ACTIONS = {
   getDashboardData: () => getDashboardData,
+  scanZillowNow: () => scanZillowNow,
   addRentalNote: () => addRentalNote,
   setRentalNoteStatus: () => setRentalNoteStatus,
   addBalance: () => addBalance,
@@ -779,6 +783,7 @@ function getDashboardData() {
     tenantInbox: readTenantInbox_(ss),
     contacts: readContacts_(ss),
     contactLog: readContactLog_(ss),
+    zillow: zillowStatus_(),
     crm: { types: CONTACT_TYPES, stages: PROSPECT_STAGES, kinds: LOG_KINDS },
     leaseWindowDays: CONFIG.LEASE_WINDOW_DAYS,
     allocate: readToAllocate_(ss),
@@ -2549,6 +2554,99 @@ function makeTenant(contactId, unitId) {
   return true;
 }
 
+// ---------- Zillow leads (renter emails in Sam's Gmail) ----------
+// Zillow has no API for landlords, but every inquiry, tour request and reply is emailed from the renter's own
+// @convo.zillow.com address (replying to it reaches them through Zillow). Each renter becomes an applicant
+// (Prospect) with Source "Zillow"; each message is added to their log once. Zillow never sends a phone number.
+
+/** Runs every 15 minutes from a trigger that installs itself the first time the dashboard loads. */
+function zillowLeadScan() { scanZillow_(); }
+
+/** The dashboard's "Check Zillow now" button. */
+function scanZillowNow() { requireOwner_(); return scanZillow_(); }
+
+function zillowStatus_() {
+  const p = PropertiesService.getScriptProperties();
+  if (p.getProperty('ZILLOW_TRIGGER') !== 'on') {
+    try {
+      if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'zillowLeadScan')) {
+        ScriptApp.newTrigger('zillowLeadScan').timeBased().everyMinutes(15).create();
+      }
+      p.setProperty('ZILLOW_TRIGGER', 'on');
+    } catch (e) { console.warn('Zillow trigger: ' + e); }
+  }
+  return { lastScan: prop_('LAST_ZILLOW_SCAN'), result: prop_('LAST_ZILLOW_SCAN_RESULT') };
+}
+
+/** Reads one Zillow email: who, which house, what they said, and what they told Zillow about themselves. */
+function parseZillowMail_(subject, body, fromName) {
+  const lines = String(body || '').split('\n').map((l) => l.replace(/\[\]\([^)]*\)/g, '').replace(/^[|\s]+|[|\s]+$/g, '').trim()).filter(Boolean);
+  const subj = String(subject || '').replace(/^(re|fwd?):\s*/i, '');
+  const m = /^(.+?) is requesting (information about|to tour) (.+)$/i.exec(subj);
+  let address = m ? m[3] : '';
+  if (!address) { const a = /(?:your listing at|^)\s*(\d+ [^,]+, [^,]+, [A-Z]{2},? \d{5})/.exec(lines.join('\n')); if (a) address = a[1]; }
+  address = address.replace(/,\s*(\d{5})$/, ' $1').replace(/\.$/, '').trim();
+  // The message is the line(s) after "<Name> says:".
+  let text = '';
+  const says = lines.findIndex((l) => / says:$/.test(l));
+  if (says >= 0) { const out = []; for (let i = says + 1; i < lines.length && !/^(Reply |Send Application|You can also reply|About )/.test(lines[i]); i++) out.push(lines[i]); text = out.join(' '); }
+  if (!text) text = subj;
+  const about = {};
+  [['Credit score', 'Credit'], ['Income', 'Income'], ['Pets', 'Pets'], ['Lease Length', 'Lease'], ['Number of Occupants', 'Occupants'], ['Move-in date', 'Move-in'], ['Move in date', 'Move-in']].forEach((k) => {
+    const hit = lines.find((l) => l.indexOf(k[0] + ' ') === 0);
+    if (hit) about[k[1]] = hit.slice(k[0].length + 1).trim();
+  });
+  const tags = Object.keys(about).map((k) => k + ' ' + about[k]).join(' · ');
+  return {
+    name: String(fromName || (m && m[1]) || 'Zillow renter').replace(/"/g, '').trim(),
+    address: address, text: text.slice(0, 1200), tour: !!(m && /tour/i.test(m[2])),
+    applied: /\b(applied|submitted an application|new application)\b/i.test(subj), tags: tags,
+  };
+}
+
+function scanZillow_() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    const sh = contactsSheet_(ss);
+    const contacts = readContacts_(ss);
+    const byAddr = {};
+    contacts.forEach((c) => { if (/@convo\.zillow\.com$/i.test(c.email)) byAddr[c.email.toLowerCase()] = c; });
+    const logged = {};
+    readContactLog_(ss).forEach((l) => { logged[l.id + '|' + l.when] = true; });
+    const today = ymd_(new Date());
+    const logRows = [];
+    let added = 0, msgs = 0;
+    GmailApp.search(CONFIG.ZILLOW_SEARCH, 0, 50).forEach((th) => th.getMessages().forEach((mail) => {
+      const from = mail.getFrom() || '';
+      const addr = ((/<([^>]+)>/.exec(from) || [])[1] || from).trim().toLowerCase();
+      if (!/@convo\.zillow\.com$/.test(addr)) return; // our own replies in the thread
+      const z = parseZillowMail_(mail.getSubject(), mail.getPlainBody(), (/^(.*?)\s*</.exec(from) || [])[1]);
+      let c = byAddr[addr];
+      if (!c) {
+        c = { id: 'c' + Date.now().toString(36) + added, name: z.name, stage: z.applied ? 'Applied' : 'New', property: z.address, tags: z.tags };
+        sh.appendRow([c.id, z.name, 'Prospect', c.stage, '', addr, z.address, today, z.tags, '', 'Zillow', today, today].map(plainCell_));
+        byAddr[addr] = c; added++;
+      } else if (z.applied && PROSPECT_STAGES.indexOf(c.stage) < PROSPECT_STAGES.indexOf('Applied') && c.row) {
+        sh.getRange(c.row, 4).setValue('Applied');
+      }
+      const when = mail.getDate().toISOString();
+      if (logged[c.id + '|' + when]) return;
+      logged[c.id + '|' + when] = true; msgs++;
+      logRows.push([mail.getDate()].concat([c.id, c.name, 'Email', (z.applied ? 'Applied on Zillow. ' : z.tour ? 'Wants a tour. ' : '') + z.text, 'Zillow'].map(plainCell_)));
+      // A reply from someone we already had: put them back on the follow-up list.
+      if (c.row && c.stage !== 'Lost' && c.stage !== 'Leased') sh.getRange(c.row, 8).setValue(today);
+    }));
+    if (logRows.length) logSheet_(ss).getRange(logSheet_(ss).getLastRow() + 1, 1, logRows.length, LOG_HEAD.length).setValues(logRows);
+    const result = added || msgs ? (added ? added + ' new lead' + (added > 1 ? 's' : '') : '') + (added && msgs ? ', ' : '') + (msgs ? msgs + ' message' + (msgs > 1 ? 's' : '') : '') : 'Nothing new';
+    PropertiesService.getScriptProperties().setProperties({ LAST_ZILLOW_SCAN: new Date().toISOString(), LAST_ZILLOW_SCAN_RESULT: result });
+    return { added: added, messages: msgs, message: result + '.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function ownerName_(email) { return (CONFIG.OWNER_NAMES || {})[email] || String(email || '').split('@')[0]; }
 
 // ---------- Tenant conversations, through the Braun hub's Quo line ----------
@@ -2685,6 +2783,7 @@ function utilData_(ss) {
 /** Runs once a day from a trigger (set up with installDailyBillScan). Runs as Sam, so it reads Sam's Gmail. */
 function dailyBillScan() {
   scanBills_();
+  try { scanZillow_(); } catch (e) { console.warn('Zillow scan: ' + e); }
   try { scanRent_(); } catch (e) { console.warn('Rent scan: ' + e); }
 }
 
@@ -3420,7 +3519,7 @@ function getHealth() {
   });
   check('Scheduled jobs', () => {
     const have = ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction());
-    const want = { dailyBillScan: 'daily bill + rent scan', weeklyMarketScan: 'Monday market scan', dailyTenantTexts: 'daily tenant texts', quarterlyValueRefresh: 'quarterly home values (starts after the first Refresh values)' };
+    const want = { dailyBillScan: 'daily bill + rent scan', zillowLeadScan: 'Zillow leads every 15 minutes', weeklyMarketScan: 'Monday market scan', dailyTenantTexts: 'daily tenant texts', quarterlyValueRefresh: 'quarterly home values (starts after the first Refresh values)' };
     const missing = Object.keys(want).filter((k) => have.indexOf(k) < 0).map((k) => want[k]);
     return missing.length ? ['warn', 'Not scheduled: ' + missing.join(', ')] : ['ok', 'All ' + Object.keys(want).length + ' running'];
   });
