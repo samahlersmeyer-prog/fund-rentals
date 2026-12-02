@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02d';
+const CODE_VERSION = '2026-12-02e';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -931,7 +931,8 @@ function readOwnerTeam_(ss) {
 
 // ---------- tenant inbox (the "Owner Tenant Inbox" tab), fed by the Braun Real Estate hub ----------
 // When a Fund tenant texts, calls or leaves a voicemail on the Quo line (260) 254-8558, the hub posts it here.
-// Only numbers that match a tenant in "Owner Tenants" are kept; everyone else (Joe's listing traffic) is ignored.
+// Tenants are matched to their rental; applicants and contractors are filed without one. Joe's listing traffic
+// never arrives: the hub keeps it.
 
 function inboxSheet_(ss) {
   let sh = ss.getSheetByName(INBOX_TAB);
@@ -982,8 +983,10 @@ function hubEvent_(body) {
   const ss = pnl_();
   const listings = readListings_(ss);
   const tenants = readTenants_(ss, listings.units || []);
-  const t = tenants.find((x) => phoneKey_(x.phone) === key);
-  if (!t) return { matched: false };
+  const tenant = tenants.find((x) => phoneKey_(x.phone) === key);
+  // Applicants, contractors and anyone else the hub sends (Joe's listing traffic stays there) are filed too,
+  // without a rental. matched stays false so the hub never runs tenant automations for them.
+  const t = tenant || { unitId: '', unit: '', name: String(ev.name || '').trim().replace(/^[=+\-@]+/, ''), phone: ev.phone };
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -993,7 +996,7 @@ function hubEvent_(body) {
     // Quo can resend an event; skip anything already filed.
     if (id && sh.getLastRow() > 1) {
       const links = sh.getRange(2, 10, sh.getLastRow() - 1, 1).getValues();
-      if (links.some((r) => String(r[0]).indexOf('#' + id) >= 0)) return { matched: true, duplicate: true, unitId: t.unitId, unit: t.unit, tenant: t.name };
+      if (links.some((r) => String(r[0]).indexOf('#' + id) >= 0)) return { matched: !!tenant, duplicate: true, unitId: t.unitId, unit: t.unit, tenant: t.name };
     }
     const kinds = { 'text-in': 'Text', voicemail: 'Voicemail', summary: 'Message taken by Sona', call: 'Missed call' };
     // Tenant text is stored as plain text: a leading = + - @ would otherwise run as a sheet formula.
@@ -1004,7 +1007,7 @@ function hubEvent_(body) {
 
     // A repair request also opens a note on the rental (once a day per unit, so a back-and-forth stays one repair).
     let noteAdded = false;
-    if (ev.maintenance && text) {
+    if (tenant && ev.maintenance && text) {
       const nsh = rentalNotesSheet_(ss);
       const tz = Session.getScriptTimeZone();
       const today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
@@ -1015,7 +1018,7 @@ function hubEvent_(body) {
         noteAdded = true;
       }
     }
-    return { matched: true, unitId: t.unitId, unit: t.unit, tenant: t.name, noteAdded: noteAdded };
+    return tenant ? { matched: true, unitId: t.unitId, unit: t.unit, tenant: t.name, noteAdded: noteAdded } : { matched: false, filed: true };
   } finally {
     lock.releaseLock();
   }

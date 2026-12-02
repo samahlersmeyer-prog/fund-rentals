@@ -1579,8 +1579,8 @@
       var u = unitBy[m.unitId] || { address: m.unit || m.unitId, id: m.unitId };
       var ageH = m.when ? Math.round((Date.now() - new Date(m.when).getTime()) / 36e5) : 0;
       var ago = ageH < 1 ? "just now" : ageH < 24 ? ageH + "h ago" : Math.round(ageH / 24) + "d ago";
-      var hub = ten10(m.phone) ? '<button type="button" class="act primary" data-person="t:' + ten10(m.phone) + '">Reply</button>' : m.link ? '<a class="act" href="' + esc(m.link) + '" target="_blank" rel="noopener">Reply</a>' : "";
-      add(m.urgent || ageH >= 24 ? 0 : 1, (m.urgent ? "URGENT · " : "") + (m.kind || "Tenant message"), (m.tenant || "Tenant") + " · " + u.address,
+      var hub = ten10(m.phone) && m.unitId ? '<button type="button" class="act primary" data-person="t:' + ten10(m.phone) + '">Reply</button>' : m.link ? '<a class="act" href="' + esc(m.link) + '" target="_blank" rel="noopener">Reply</a>' : "";
+      add(m.urgent || ageH >= 24 ? 0 : 1, (m.urgent ? "URGENT · " : "") + (m.kind || "Tenant message"), (m.tenant || (m.unitId ? "Tenant" : prettyPhone(m.phone))) + " · " + (u.address || "Not a tenant"),
         [esc(m.text.length > 180 ? m.text.slice(0, 179) + "…" : m.text), ago],
         hub + (m.unitId ? '<button type="button" class="act" data-inbox-repair="' + m.row + '">Make it a repair</button>' : "") + '<button type="button" class="act" data-inbox-done="' + m.row + '">Handled</button>',
         { order: -ageH, html: true });
@@ -2486,7 +2486,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-02d"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-02e"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -3212,7 +3212,7 @@
     var showAll = TEXTS.inboxAll;
     var list = showAll ? all.slice(0, 60) : waiting;
     var people = tenantPeople(d);
-    var h = '<section class="card ib"><div class="th-head"><div><h2>Inbox</h2><p class="sub">Tenant texts, calls and voicemails to (260) 254-8558. Tap <b>Reply</b> for the whole conversation and answer from the business line.</p></div>' +
+    var h = '<section class="card ib"><div class="th-head"><div><h2>Inbox</h2><p class="sub">Texts, calls and voicemails to (260) 254-8558 from tenants, applicants and contractors (Joe\'s listing traffic stays in the Braun hub). Tap <b>Reply</b> for the whole conversation and answer from the business line.</p></div>' +
       '<div class="seg" role="group" aria-label="Show"><button type="button" data-ib-all="0" aria-pressed="' + !showAll + '">Waiting ' + waiting.length + '</button><button type="button" data-ib-all="1" aria-pressed="' + !!showAll + '">All</button></div></div>';
     if (!list.length) return h + '<p class="empty">' + (showAll ? "No tenant messages yet." : "You're caught up. Nobody is waiting on an answer.") + "</p></section>";
     return h + '<ul class="tx-list">' + list.map(function (m) {
@@ -3220,9 +3220,9 @@
       var u = unitBy[m.unitId] || {};
       var open = m.status !== "Handled";
       return '<li class="ib-row' + (open ? " new" : "") + '"><div class="tx-meta">' + (m.urgent ? '<span class="pill neg">Urgent</span> ' : open ? '<span class="pill mid">New</span> ' : "") +
-        "<b>" + esc(m.tenant || prettyPhone(m.phone)) + "</b> · " + esc(u.address || m.unit || "") + " · " + esc(m.kind || "Text") + " · " + esc(whenTxt(m.when)) + "</div>" +
+        "<b>" + esc(m.tenant || prettyPhone(m.phone)) + "</b> · " + esc(u.address || m.unit || "Not a tenant") + " · " + esc(m.kind || "Text") + " · " + esc(whenTxt(m.when)) + "</div>" +
         '<div class="tx-msg">' + esc(m.text || (m.kind === "Call" ? "Called" : "")) + "</div>" +
-        '<div class="acts">' + (p ? '<button type="button" class="act primary" data-person="' + esc(p.key) + '">Reply</button>' : "") +
+        '<div class="acts">' + (p ? '<button type="button" class="act primary" data-person="' + esc(p.key) + '">Reply</button>' : m.link ? '<a class="act primary" href="' + esc(m.link) + '" target="_blank" rel="noopener">Reply in Braun hub</a>' : "") +
         (open && m.unitId ? '<button type="button" class="act" data-inbox-repair="' + esc(m.row) + '">Make it a repair</button>' : "") +
         (open ? '<button type="button" class="act" data-inbox-done="' + esc(m.row) + '">Handled</button>' : "") + "</div></li>";
     }).join("") + "</ul></section>";
