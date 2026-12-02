@@ -81,6 +81,17 @@
   .faq details { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 8px; }
   .faq summary { font-weight: 600; cursor: pointer; }
   .faq details p { margin: 10px 0 0; color: var(--muted); }
+  .rform { display: grid; gap: 12px; margin: 4px 0 0; }
+  .rform label { display: grid; gap: 5px; font-weight: 600; font-size: 15px; }
+  .rform label small { font-weight: 400; color: var(--muted); }
+  .rform input, .rform select, .rform textarea { font: 16px var(--sans); padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); width: 100%; }
+  .rform textarea { min-height: 96px; resize: vertical; }
+  .rform .check { display: flex; gap: 10px; align-items: flex-start; font-weight: 500; }
+  .rform .check input { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+  .rform .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+  .rform-msg { border-radius: 10px; padding: 12px 14px; font-weight: 600; margin: 0; }
+  .rform-msg.ok { background: #e6f4ec; color: #1d6b45; }
+  .rform-msg.bad { background: #fdf3f2; color: #a3261b; }
 
 </style>
 </head>
@@ -115,7 +126,7 @@
       </a>
       <a href="#repairs">
         <span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></span>
-        <span><b>Request a repair</b><span>Text (260) 254-8558</span></span>
+        <span><b>Request a repair</b><span>Fill out the form or text us</span></span>
       </a>
       <a href="#moving-in">
         <span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
@@ -179,17 +190,26 @@
 
   <section class="t-sec" id="repairs">
     <h2>Request a repair</h2>
-    <p class="sub">Text our line. Every repair request goes to both Sam and Jack, so nothing sits with one person.</p>
+    <p class="sub">Send it here or text our line. Every request goes to our whole team, so nothing sits with one person.</p>
     <div class="two">
       <div class="card">
         <h3>Everyday repairs</h3>
-        <ol>
-          <li>Text <a href="sms:2602548558">(260) 254-8558</a>.</li>
-          <li>Say which home, what's wrong and when someone can come in.</li>
-          <li>Add a photo or short video. It helps us send the right person.</li>
-        </ol>
-        <p>We'll reply to confirm and set up a time with one of our local contractors.</p>
-        <a class="btn" href="sms:2602548558">Text a repair request</a>
+        <form class="rform" id="repairForm" novalidate>
+          <label>Your phone number <small>The one on your lease</small><input name="phone" type="tel" autocomplete="tel" required></label>
+          <label>What kind of repair?
+            <select name="trade">
+              <option>Plumbing</option><option>Electrical</option><option>Heat / AC</option><option>Appliance</option><option>Pests</option><option selected>Other</option>
+            </select></label>
+          <label>What's wrong? <small>Where in the home, and what you're seeing</small><textarea name="text" maxlength="1000" required></textarea></label>
+          <label>Best times for someone to come by<input name="times" maxlength="200" placeholder="Weekdays after 4, Saturday morning"></label>
+          <label>If you're not home, can we let ourselves in?
+            <select name="enter"><option value="">Choose one</option><option value="yes">Yes, that's fine</option><option value="no">No, call me first</option></select></label>
+          <label class="check"><input type="checkbox" name="urgent"> It's getting worse or causing damage</label>
+          <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+          <button class="btn" type="submit">Send repair request</button>
+          <p class="rform-msg" id="repairMsg" role="status" hidden></p>
+        </form>
+        <p style="margin:14px 0 0">Have a photo or video? Text it to <a href="sms:2602548558">(260) 254-8558</a>. It helps us send the right person.</p>
       </div>
       <div class="card urgent">
         <h3>Emergency? Call, don't text.</h3>
@@ -249,6 +269,7 @@
   <p class="eho"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2 1 9h3v12h16V9h3L12 2Zm5 17H7V9.5l5-3.2 5 3.2V19Zm-8-7h6v2H9v-2Zm0 3h6v2H9v-2Z"/></svg> Equal Housing Opportunity. We do business in accordance with the Fair Housing Act.</p>
 </footer>
 
+<script src="portal-config.js?v=202611112100"></script>
 <script>
 (function () {
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
@@ -284,6 +305,30 @@
     }
 
   }).catch(function () { /* contacts are written into the page, so nothing else depends on this */ });
+
+  // Repair form: goes to the Fund's server (the same one the owner dashboard uses), which checks the phone is on a lease.
+  var form = document.getElementById("repairForm"), msg = document.getElementById("repairMsg");
+  var say = function (text, ok) { msg.textContent = text; msg.className = "rform-msg " + (ok ? "ok" : "bad"); msg.hidden = false; };
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var api = (window.FUND_PORTAL || {}).API_URL, btn = form.querySelector("button");
+    if (String(form.phone.value).replace(/\D/g, "").length < 10) return say("Enter the phone number on your lease, with area code.");
+    if (form.text.value.trim().length < 3) return say("Tell us what needs fixing.");
+    if (!api) return say("The form isn't working right now. Please text (260) 254-8558.");
+    btn.disabled = true; btn.textContent = "Sending…";
+    fetch(api, {
+      method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow",
+      body: JSON.stringify({ action: "repair.request", phone: form.phone.value, trade: form.trade.value, text: form.text.value, times: form.times.value,
+        enter: form.enter.value, urgent: form.urgent.checked, website: form.website.value }),
+    }).then(function (r) { return r.json(); }).then(function (res) {
+      if (!res.ok) throw new Error(res.error);
+      if (!res.result.matched) return say("We couldn't find that number on a lease. Please text (260) 254-8558 and tell us which home you're in.");
+      form.reset();
+      say("Got it. Your request is in, and we'll reach out to set up a time.", true);
+    }).catch(function (err) {
+      say((err && err.message) || "That didn't go through. Please text (260) 254-8558.");
+    }).then(function () { btn.disabled = false; btn.textContent = "Send repair request"; });
+  });
 
   document.addEventListener("click", function (e) {
     var b = e.target.closest(".copy");

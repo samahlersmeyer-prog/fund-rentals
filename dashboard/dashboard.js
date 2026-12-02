@@ -610,8 +610,44 @@
   function noteRow(n) {
     if (n.status === "Log") return '<div class="rnote log"><span>' + esc(n.text) + '<span class="m">' + [n.by, n.added ? fmtDate(parseDate(n.added)) : ""].filter(Boolean).map(esc).join(" · ") + "</span></span></div>";
     var cls = n.status === "Open" ? "s-open" : n.status === "Scheduled" ? "s-prog" : "";
-    return '<div class="rnote"><span>' + esc(n.text) + '<span class="m">' + [n.by ? "Added by " + esc(n.by) : "", n.added ? fmtDate(parseDate(n.added)) : "", n.status === "Done" && n.updated ? "done " + esc(n.updated) : ""].filter(Boolean).join(" · ") + "</span></span>" +
+    var h = repairBits(LAST || {}, n), u = ((LAST && LAST.portfolio && LAST.portfolio.units) || []).filter(function (x) { return x.id === n.unitId; })[0];
+    return '<div class="rnote"><span>' + esc(n.text) + '<span class="m">' + [n.by ? "Added by " + esc(n.by) : "", n.added ? fmtDate(parseDate(n.added)) : "", n.status === "Done" && n.updated ? "done " + esc(n.updated) : ""].filter(Boolean).join(" · ") + "</span>" +
+      (h.sub.length ? '<span class="m">' + h.sub.join(" · ") + "</span>" : "") +
+      (n.status !== "Done" && h.acts(u ? u.address : n.unitId) ? '<span class="acts" style="margin-top:6px">' + h.acts(u ? u.address : n.unitId) + "</span>" : "") + "</span>" +
       '<select class="' + cls + '" data-note-row="' + n.row + '" aria-label="Status">' + ["Open", "Scheduled", "Done"].map(function (st) { return "<option" + (st === n.status ? " selected" : "") + ">" + st + "</option>"; }).join("") + "</select></div>";
+  }
+  /**
+   * Joe (the repair helper) on a repair: where it stands with him, the job details, and what an owner can do next:
+   * send it to him, OK a job over his limit, or find a pro (our contractors, then Thumbtack) once he passes or goes quiet.
+   */
+  function repairBits(d, n) {
+    var H = d.repairHelp, out = { sub: [], wait: false, needsPro: false, needsOk: false, acts: function () { return ""; } };
+    if (!H || n.status === "Log") return out;
+    var age = n.added ? Math.round((Date.now() - (parseDate(n.added) || new Date())) / 864e5) : 0;
+    var who = esc(H.name);
+    out.needsOk = n.helper === "Needs OK";
+    out.wait = n.helper === "Asked" && age < 1;
+    out.needsPro = n.helper === "Passed" || (n.helper === "Asked" && age >= 1);
+    out.sub = [
+      n.helper === "Asked" ? (age >= 1 ? '<b class="late">' + who + " hasn't answered</b>" : "Sent to " + who) :
+        n.helper === "Taking it" ? who + " has it" : out.needsOk ? '<b class="late">' + who + " needs your OK</b>" : n.helper === "Passed" ? '<b class="late">' + who + " passed</b>" : "",
+      n.trade ? esc(n.trade) : "", n.pro ? "Pro: " + esc(n.pro) : "", n.visit ? "Visit: " + esc(n.visit) : "", n.cost ? "Cost " + money(n.cost) : "", n.details ? esc(n.details) : "",
+    ].filter(Boolean);
+    out.acts = function (address) {
+      var a = "";
+      if (!n.helper || n.helper === "Passed") a += '<button type="button" class="act" data-helper="' + n.row + '" data-choice="ask">' + (n.helper ? "Ask " + who + " again" : "Send to " + who) + "</button>";
+      if (out.needsOk) a += '<button type="button" class="act primary" data-approve="' + n.row + '">OK ' + (n.cost ? money(n.cost) : "it") + "</button>";
+      if (H.phone && (n.helper === "Asked" || out.needsOk)) a += '<a class="act" href="' + esc(smsHref([digits(H.phone)], "Hi " + H.name + ", " + (out.needsOk ? "OK on the " + money(n.cost) + " job at " + address + "." : "new repair at " + address + ": " + n.text + ". Can you take it? " + H.page))) + '">' + IC.text + "Text " + who + "</a>";
+      if (out.needsPro || !n.helper) {
+        var pros = ((d.contacts || []).filter(function (c) { return c.type === "Contractor" && c.phone; }));
+        a += '<details class="findpro"><summary class="act">Find a pro</summary><div class="findpro-list">' +
+          pros.map(function (c) { return '<span><b>' + esc(c.name) + "</b>" + (c.tags ? ' <span class="m">' + esc(c.tags) + "</span>" : "") + ' <a href="tel:' + esc(digits(c.phone)) + '">Call</a> <a href="' + esc(smsHref([digits(c.phone)], "Hi " + firstName(c.name) + ", it's " + ((d.team && d.team.me) || "") + " with The Fund. Got a repair at " + address + ": " + n.text + ". Can you take a look?")) + '">Text</a></span>'; }).join("") +
+          (pros.length ? "" : '<span class="m">No contractors saved yet. Add them in People with type Contractor.</span>') +
+          '<a href="https://www.thumbtack.com/in/fort-wayne/' + esc((H.trades || {})[n.trade] || "handyman") + '" target="_blank" rel="noopener">' + esc(n.trade && n.trade !== "Other" ? n.trade : "Handyman") + " pros on Thumbtack ↗</a></div></details>";
+      }
+      return a;
+    };
+    return out;
   }
   function ordinal(n) { var s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
   function applyRentFilter() {
@@ -1369,6 +1405,14 @@
     FundAPI.run.withSuccessHandler(load).withFailureHandler(function (err) { b.disabled = false; b.textContent = "Handled"; window.alert((err && err.message) || err); }).setInboxStatus(+b.getAttribute("data-inbox-done"), "Handled");
   });
   document.addEventListener("change", function (e) {
+    var hbtn = e.target.closest && e.target.closest("[data-helper],[data-approve]");
+    if (hbtn) {
+      hbtn.disabled = true;
+      var hdone = function () { load(); }, hbad = function (err) { hbtn.disabled = false; window.alert((err && err.message) || err); };
+      if (hbtn.hasAttribute("data-approve")) FundAPI.run.withSuccessHandler(hdone).withFailureHandler(hbad).updateRepair(+hbtn.getAttribute("data-approve"), { approve: true });
+      else FundAPI.run.withSuccessHandler(hdone).withFailureHandler(hbad).repairHelper(+hbtn.getAttribute("data-helper"), hbtn.getAttribute("data-choice"));
+      return;
+    }
     var sel = e.target.closest && e.target.closest("select[data-note-row]");
     if (sel) {
       sel.disabled = true;
@@ -1519,11 +1563,14 @@
       var age = -(daysTo(n.added) || 0), ts = tenantsBy[n.unitId] || [];
       // An open repair needs someone after 2 days; a scheduled one is worth a look after 3 weeks.
       var lvl = n.status === "Open" ? (age >= 2 ? 0 : 1) : (age >= 21 ? 1 : 2);
+      var hb = repairBits(d, n);
+      if (hb.needsOk || (hb.needsPro && n.status === "Open")) lvl = 0;
+      else if (hb.wait || (n.helper === "Taking it" && n.status === "Open" && age < 3)) lvl = 2; // Joe's on it
       var sms = tenantText(d, ts, tenantGreeting(ts) + "it's " + T.me + " with The Fund" + (T.otherNames ? " (" + T.otherNames + " is on here too)" : "") + ". Following up on: " + n.text + ". ");
       var sel = '<select class="' + (n.status === "Open" ? "s-open" : "s-prog") + '" data-note-row="' + n.row + '" aria-label="Status">' + ["Open", "Scheduled", "Done"].map(function (st) { return "<option" + (st === n.status ? " selected" : "") + ">" + st + "</option>"; }).join("") + "</select>";
       add(lvl, n.status === "Open" ? "Repair" : "Repair · scheduled", n.text,
-        [esc(u.address), age > 0 ? (age >= 2 && n.status === "Open" ? '<b class="late">' : "<span>") + "open " + age + " day" + (age === 1 ? "" : "s") + (age >= 2 && n.status === "Open" ? "</b>" : "</span>") : "added today", n.by ? "by " + esc(n.by) : ""],
-        sel + (sms ? '<a class="act" href="' + esc(sms) + '">' + IC.text + "Text tenant</a>" : "") + go("rentals", "Open", ' data-open-unit="' + esc(u.id) + '"'),
+        [esc(u.address), age > 0 ? (age >= 2 && n.status === "Open" ? '<b class="late">' : "<span>") + "open " + age + " day" + (age === 1 ? "" : "s") + (age >= 2 && n.status === "Open" ? "</b>" : "</span>") : "added today", n.by ? "by " + esc(n.by) : ""].concat(hb.sub),
+        sel + hb.acts(u.address) + (sms ? '<a class="act" href="' + esc(sms) + '">' + IC.text + "Text tenant</a>" : "") + go("rentals", "Open", ' data-open-unit="' + esc(u.id) + '"'),
         { order: -age, html: true });
     });
 
@@ -2439,7 +2486,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-02b"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-02c"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };

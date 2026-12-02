@@ -25,7 +25,7 @@ When `app.js` or `styles.css` change, bump the `?v=` number on their tags in `in
 
 ## Tenants page
 
-`tenants.html` is the page for current tenants: pay rent, request repairs, emergency contacts. The rent portal and repairs buttons go to Innago. Settings live in the `"tenants"` block of `listings.json`:
+`tenants.html` is the page for current tenants: pay rent, request repairs (a form that files the repair for Joe, or text the line), emergency contacts. The rent portal button goes to Innago. `/repairs/` is Joe's page for taking repair jobs (see `owner-dashboard/README.md`). Settings live in the `"tenants"` block of `listings.json`:
 
 - `"portalUrl"`: the Innago tenant login.
 - `"zelle"`: the email or phone enrolled with Zelle on the business account. Leave blank to hide the Zelle option.
