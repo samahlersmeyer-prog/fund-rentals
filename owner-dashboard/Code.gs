@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02b';
+const CODE_VERSION = '2026-12-02c';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -30,6 +30,10 @@ const CONFIG = {
   OWNERS: ['sam.ahlersmeyer@gmail.com', 'jackkinsella93@gmail.com', 'erahlersmeyer@gmail.com'],
   // First names for those accounts: who's signed in, and who a to-do can be assigned to.
   OWNER_NAMES: { 'sam.ahlersmeyer@gmail.com': 'Sam', 'jackkinsella93@gmail.com': 'Jack', 'erahlersmeyer@gmail.com': 'Emily' },
+  // Repair helpers: they sign in to /repairs/ only, see repairs (address, tenant name and phone, what's wrong) and nothing
+  // else, take or pass each new one, and can approve a job up to `limit` dollars; anything over waits for an owner's OK.
+  // Their cell (for the dashboard's "Text Joe") goes in the HELPER_PHONE script property, never here.
+  HELPERS: { 'braunrealestate@gmail.com': { name: 'Joe', limit: 300 } },
 
   // The OAuth client ID from Google Cloud (ends in .apps.googleusercontent.com). Must match
   // GOOGLE_CLIENT_ID in portal-config.js. Not a secret: it only says which site the sign-in is for.
@@ -155,9 +159,13 @@ const BALANCE_TAB = 'Owner Balances';
 const TENANT_TAB = 'Owner Tenants';
 const RENTAL_NOTES_TAB = 'Owner Rental Notes';
 const TENANT_HEAD = ['Unit ID', 'Unit', 'Tenant', 'Phone', 'Email', 'Lease link', 'Rent', 'Due day', 'Notes', 'Lease start', 'Lease end', 'Deposit', 'Deposit held at'];
-const NOTE_HEAD = ['Unit ID', 'Unit', 'Note', 'Status', 'Added by', 'Added on', 'Updated'];
+const NOTE_HEAD = ['Unit ID', 'Unit', 'Note', 'Status', 'Added by', 'Added on', 'Updated', 'Helper', 'Trade', 'Pro', 'Visit', 'Cost', 'Details'];
 // Repairs move Open → Scheduled → Done. "In progress" (older rows) reads as Scheduled.
 const NOTE_STATUSES = ['Open', 'Scheduled', 'Done', 'Log'];
+// The repair helper's (Joe's) answer on a repair. Blank = not sent to him.
+const HELPER_STATES = ['Asked', 'Taking it', 'Needs OK', 'Passed'];
+// Kinds of repair, each with its Thumbtack page slug (thumbtack.com/in/fort-wayne/<slug>), for "Find a pro".
+const TRADES = { Plumbing: 'plumbers', Electrical: 'electricians', 'Heat / AC': 'hvac-contractors', Appliance: 'appliance-repair', Pests: 'pest-control', Other: 'handyman' };
 const OWNER_TEAM_TAB = 'Owner Team'; // Name, Phone, Email for Sam and Jack: who's copied on every tenant text
 const RENT_TAB = 'Owner Rent';
 const RENT_HEAD = ['Month', 'Unit ID', 'Unit', 'Tenant', 'Amount', 'Paid on', 'Kind', 'Method', 'Note', 'Ref', 'Added'];
@@ -216,7 +224,14 @@ const OWNER_ACTIONS = {
   refreshHomeComps: () => refreshHomeComps,
 };
 
-let REQ_EMAIL_ = ''; // the verified owner for this request
+// What a signed-in repair helper (CONFIG.HELPERS) may call. Owners may call these too.
+const HELPER_ACTIONS = {
+  getRepairs: () => getRepairs,
+  repairHelper: () => repairHelper,
+  updateRepair: () => updateRepair,
+};
+
+let REQ_EMAIL_ = ''; // the verified owner (or helper) for this request
 
 /**
  * Old links (the Apps Script /exec URLs) send people to the GitHub pages,
@@ -256,6 +271,7 @@ function serverCheck_() {
  *   {action: 'hub.event', key: HUB_KEY, event: {...}}                                           Braun hub (Quo line)
  *   {action: 'hub.tenants', key: HUB_KEY}                                                       Braun hub: who to text
  *   {action: 'hub.comps', key: HUB_KEY, address}                                                Braun hub: sold comps for a listing
+ *   {action: 'repair.request', phone, trade, text, urgent, enter, times}                         tenant page repair form (no sign-in)
  */
 function doPost(e) {
   let body = {};
@@ -281,13 +297,19 @@ function doPost(e) {
     if (body.action === 'hub.comps') {
       return json({ ok: true, result: hubComps_(body) });
     }
-    const fn = OWNER_ACTIONS[body.action];
+    if (body.action === 'repair.request') {
+      return json({ ok: true, result: repairRequest_(body) });
+    }
+    const fn = OWNER_ACTIONS[body.action] || HELPER_ACTIONS[body.action];
     if (!fn) return json({ ok: false, error: 'Unknown request.' });
     let email = verifySession_(body.session);
     const fresh = !email;
     if (fresh) email = verifyGoogleToken_(body.idToken);
     if (!email) return json({ ok: false, auth: true, error: 'Please sign in again.' });
-    if (!isOwner_(email)) return json({ ok: false, auth: true, notOwner: true, email: email, error: email + ' isn\'t one of the owner accounts.' });
+    if (!isOwner_(email)) {
+      if (!helperFor_(email)) return json({ ok: false, auth: true, notOwner: true, email: email, error: email + ' isn\'t one of the owner accounts.' });
+      if (!HELPER_ACTIONS[body.action]) return json({ ok: false, error: 'This account is set up for the repairs page only: ' + CONFIG.SITE_URL + 'repairs/' });
+    }
     REQ_EMAIL_ = email;
     const args = Array.isArray(body.args) ? body.args : [];
     const out = { ok: true, result: fn().apply(null, args) };
@@ -781,6 +803,7 @@ function getDashboardData() {
     tenants: tenants,
     rent: rentData_(ss, portfolio.units || [], tenants),
     rentalNotes: readRentalNotes_(ss),
+    repairHelp: helperInfo_(),
     tenantInbox: readTenantInbox_(ss),
     contacts: readContacts_(ss),
     contactLog: readContactLog_(ss),
@@ -988,7 +1011,7 @@ function hubEvent_(body) {
       const recent = readRentalNotes_(ss).some((n) => n.unitId === t.unitId && n.by === 'Quo line' && n.added === today && n.status !== 'Done');
       if (!recent) {
         const short = String(ev.text || '').trim().replace(/\s+/g, ' ').slice(0, 220);
-        nsh.appendRow([t.unitId, t.unit, (ev.urgent ? 'URGENT: ' : '') + (t.name ? t.name.split(' ')[0] + ' says: ' : '') + short, 'Open', 'Quo line', today, today]);
+        nsh.appendRow([t.unitId, t.unit, cellText_((ev.urgent ? 'URGENT: ' : '') + (t.name ? t.name.split(' ')[0] + ' says: ' : '') + short), 'Open', 'Quo line', today, today, helperAsk_()]);
         noteAdded = true;
       }
     }
@@ -1040,7 +1063,7 @@ function repairFromInbox(row) {
   const unitId = String(r[1] || ''), unit = String(r[2] || ''), tenant = String(r[3] || ''), text = String(r[6] || '').trim().replace(/\s+/g, ' ');
   if (!unitId) throw new Error('That message isn\'t tied to a rental.');
   const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  rentalNotesSheet_(ss).appendRow([unitId, unit, cellText_((tenant ? tenant.split(' ')[0] + ' says: ' : '') + text.slice(0, 220)), 'Open', email.split('@')[0], today, today]);
+  rentalNotesSheet_(ss).appendRow([unitId, unit, cellText_((tenant ? tenant.split(' ')[0] + ' says: ' : '') + text.slice(0, 220)), 'Open', email.split('@')[0], today, today, helperAsk_()]);
   sh.getRange(row, 9).setValue('Handled');
   return true;
 }
@@ -1063,12 +1086,17 @@ function rentalNotesSheet_(ss) {
     }
     PropertiesService.getScriptProperties().setProperty('NOTES_V2', '1');
   }
+  if (sh.getLastColumn() < NOTE_HEAD.length) { // the repair columns (Helper … Details) were added Dec 2026
+    ensureCols_(sh, NOTE_HEAD.length);
+    sh.getRange(1, 1, 1, NOTE_HEAD.length).setValues([NOTE_HEAD]);
+  }
   return sh;
 }
 
 function readRentalNotes_(ss) {
-  const sh = ss.getSheetByName(RENTAL_NOTES_TAB);
-  if (!sh || sh.getLastRow() < 2) return [];
+  if (!ss.getSheetByName(RENTAL_NOTES_TAB)) return [];
+  const sh = rentalNotesSheet_(ss);
+  if (sh.getLastRow() < 2) return [];
   const tz = Session.getScriptTimeZone();
   const day = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : String(x || ''));
   return sh.getRange(2, 1, sh.getLastRow() - 1, NOTE_HEAD.length).getValues().map((r, i) => ({
@@ -1079,6 +1107,12 @@ function readRentalNotes_(ss) {
     by: String(r[4] || ''),
     added: day(r[5]),
     updated: day(r[6]),
+    helper: HELPER_STATES.indexOf(String(r[7]).trim()) >= 0 ? String(r[7]).trim() : '',
+    trade: TRADES[String(r[8]).trim()] ? String(r[8]).trim() : '',
+    pro: String(r[9] || ''),
+    visit: String(r[10] || ''),
+    cost: num_(r[11]) || null,
+    details: String(r[12] || ''),
   })).filter((n) => n.unitId && n.text);
 }
 
@@ -1106,6 +1140,131 @@ function setRentalNoteStatus(row, status) {
   sh.getRange(row, 4).setValue(status);
   sh.getRange(row, 7).setValue(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd') + ' · ' + email.split('@')[0]);
   return true;
+}
+
+// ---------- repairs: the helper (Joe) takes or passes, tenants can file from the tenant page ----------
+
+function helperFor_(email) {
+  email = String(email || '').toLowerCase();
+  const k = Object.keys(CONFIG.HELPERS || {}).filter((x) => x.toLowerCase() === email)[0];
+  return email && k ? CONFIG.HELPERS[k] : null;
+}
+/** The first helper (Joe), what the dashboard shows about him. Null when none is set up. */
+function helperInfo_() {
+  const k = Object.keys(CONFIG.HELPERS || {})[0];
+  if (!k) return null;
+  return { name: CONFIG.HELPERS[k].name, limit: CONFIG.HELPERS[k].limit, phone: prop_('HELPER_PHONE'), trades: TRADES, page: CONFIG.SITE_URL + 'repairs/' };
+}
+/** "Asked" for a new repair when a helper is set up, so it goes to him first. */
+function helperAsk_() { return Object.keys(CONFIG.HELPERS || {}).length ? 'Asked' : ''; }
+function requireRepairUser_() {
+  const email = currentEmail_();
+  const helper = helperFor_(email);
+  if (!helper && !isOwner_(email)) throw new Error('Not authorized.');
+  return { email: email, helper: isOwner_(email) ? null : helper, name: helper ? helper.name : (CONFIG.OWNER_NAMES[email] || email.split('@')[0]) };
+}
+function stamp_(who) { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd') + ' · ' + who; }
+
+/** The repairs page: repairs sent to the helper, with the address, tenant names and phones. No rent, lease or money. */
+function getRepairs() {
+  const u = requireRepairUser_();
+  const ss = pnl_();
+  const units = readListings_(ss).units || [];
+  const tenants = readTenants_(ss, units);
+  const cutoff = Utilities.formatDate(new Date(Date.now() - 30 * 864e5), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const repairs = readRentalNotes_(ss)
+    .filter((n) => n.helper && n.helper !== 'Passed' && n.status !== 'Log' && (n.status !== 'Done' || n.updated.slice(0, 10) >= cutoff))
+    .map((n) => {
+      const unit = units.filter((x) => x.id === n.unitId)[0] || {};
+      return {
+        row: n.row, address: unit.address || n.unitId, text: n.text, status: n.status, helper: n.helper, trade: n.trade,
+        details: n.details, pro: n.pro, visit: n.visit, cost: n.cost, added: n.added, updated: n.updated,
+        tenants: tenants.filter((t) => t.unitId === n.unitId && t.name).map((t) => ({ name: t.name, phone: t.phone })),
+      };
+    });
+  const h = u.helper || helperInfo_() || { name: 'Helper', limit: 0 };
+  return { me: u.name, helper: h.name, limit: h.limit, owner: !u.helper, trades: Object.keys(TRADES), repairs: repairs };
+}
+
+/** The helper takes or passes a repair; an owner can send one to him ("ask"). */
+function repairHelper(row, choice) {
+  const u = requireRepairUser_();
+  const sh = rentalNotesSheet_(pnl_());
+  row = checkRow_(sh, RENTAL_NOTES_TAB, row, 'That repair is gone. Refresh the page.');
+  const cur = String(sh.getRange(row, 8).getValue()).trim();
+  const next = { take: 'Taking it', pass: 'Passed', ask: 'Asked' }[choice];
+  if (!next) throw new Error('Unknown choice.');
+  if (u.helper && choice === 'ask') throw new Error('Not authorized.');
+  if (u.helper && ['Asked', 'Taking it', 'Needs OK'].indexOf(cur) < 0) throw new Error('That repair isn\'t with you anymore. Refresh the page.');
+  sh.getRange(row, 8).setValue(next);
+  sh.getRange(row, 7).setValue(stamp_(u.name + (choice === 'take' ? ' took it' : choice === 'pass' ? ' passed' : ' asked ' + (helperInfo_() || {}).name)));
+  return true;
+}
+
+/**
+ * Who's doing it, when, what it costs, and the status. A helper's job over his limit becomes "Needs OK" and can't be
+ * scheduled or closed until an owner approves it ({approve: true}).
+ */
+function updateRepair(row, f) {
+  const u = requireRepairUser_();
+  f = f || {};
+  const sh = rentalNotesSheet_(pnl_());
+  row = checkRow_(sh, RENTAL_NOTES_TAB, row, 'That repair is gone. Refresh the page.');
+  const r = sh.getRange(row, 1, 1, NOTE_HEAD.length).getValues()[0];
+  let helper = String(r[7]).trim();
+  if (u.helper && ['Taking it', 'Needs OK'].indexOf(helper) < 0) throw new Error('Tap "I\'ll take it" first.');
+  if ('pro' in f) sh.getRange(row, 10).setValue(cellText_(String(f.pro || '').trim().slice(0, 200)));
+  if ('visit' in f) sh.getRange(row, 11).setValue(cellText_(String(f.visit || '').trim().slice(0, 100)));
+  let cost = num_(r[11]);
+  if ('cost' in f) { cost = f.cost === '' || f.cost == null ? 0 : Math.max(0, Math.min(1e6, num_(f.cost))); sh.getRange(row, 12).setValue(cost || ''); }
+  if (f.approve) {
+    if (u.helper) throw new Error('Only Sam or Jack can approve.');
+    helper = 'Taking it';
+  } else if (u.helper && cost !== num_(r[11])) { // only a new cost needs a new OK, so an approved job stays approved
+    helper = cost > u.helper.limit ? 'Needs OK' : 'Taking it';
+  }
+  if (helper !== String(r[7]).trim()) sh.getRange(row, 8).setValue(helper);
+  if (f.status) {
+    if (['Open', 'Scheduled', 'Done'].indexOf(f.status) < 0) throw new Error('Unknown status.');
+    if (u.helper && helper === 'Needs OK' && f.status !== 'Open') throw new Error('Over $' + u.helper.limit + ': Sam or Jack needs to OK it first. It\'s saved and they\'ve been flagged.');
+    sh.getRange(row, 4).setValue(f.status);
+  }
+  sh.getRange(row, 7).setValue(stamp_(u.name));
+  return { helper: helper };
+}
+
+/**
+ * The tenant page's repair form (no sign-in). The phone has to be one on a lease in Owner Tenants; the reply never
+ * says which home it matched, so the form can't be used to look up where someone lives.
+ */
+function repairRequest_(b) {
+  if (b.website) return { matched: true }; // the hidden field only bots fill in
+  const key = phoneKey_(b.phone);
+  const text = String(b.text || '').trim().replace(/\s+/g, ' ').slice(0, 1000);
+  if (!key) throw new Error('Enter the phone number on your lease, with area code.');
+  if (text.length < 3) throw new Error('Tell us what needs fixing.');
+  // shortcut: cache counters aren't atomic, so a burst can slip a few over; fine for a spam brake
+  const cache = CacheService.getScriptCache();
+  const n1 = Number(cache.get('rr_' + key) || 0), n2 = Number(cache.get('rr_all') || 0);
+  if (n1 >= 5 || n2 >= 40) throw new Error('We\'ve got a lot of requests right now. Please text (260) 254-8558 instead.');
+  cache.put('rr_' + key, String(n1 + 1), 3600); cache.put('rr_all', String(n2 + 1), 3600);
+
+  const ss = pnl_();
+  const t = readTenants_(ss, readListings_(ss).units || []).find((x) => phoneKey_(x.phone) === key);
+  if (!t) return { matched: false };
+  const trade = TRADES[b.trade] ? b.trade : 'Other';
+  const details = [b.enter === 'yes' ? 'OK to enter if not home' : b.enter === 'no' ? 'Call before coming in' : '',
+    b.times ? 'Best times: ' + String(b.times).trim().slice(0, 200) : '', 'Phone: ' + String(b.phone).trim().slice(0, 30)].filter(Boolean).join(' · ');
+  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    rentalNotesSheet_(ss).appendRow([t.unitId, t.unit, cellText_((b.urgent ? 'URGENT: ' : '') + (t.name ? t.name.split(' ')[0] + ' says: ' : '') + text.slice(0, 400)),
+      'Open', 'Tenant form', today, today, helperAsk_(), trade, '', '', '', cellText_(details)]);
+  } finally {
+    lock.releaseLock();
+  }
+  return { matched: true };
 }
 
 // ---------- cash on hand ----------

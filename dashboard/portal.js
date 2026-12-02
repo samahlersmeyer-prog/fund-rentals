@@ -33,7 +33,7 @@
     if (p) set(WKEY, JSON.stringify({ name: p.given_name || p.name || p.email, email: p.email, picture: p.picture || "" }));
   }
   function clear() { drop(KEY); drop(SKEY); }
-  var READS = { getDashboardData: 1, getTexts: 1, tenantThread: 1 }; // safe to send twice
+  var READS = { getDashboardData: 1, getTexts: 1, tenantThread: 1, getRepairs: 1 }; // safe to send twice
 
   // ---------- Google sign-in ----------
   var gisReady = new Promise(function (resolve) {
