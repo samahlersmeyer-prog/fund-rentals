@@ -101,6 +101,7 @@
   function render(d) {
     LAST = d;
     if (d.sheet && d.sheet.url) { var a = $("sheetLink"); a.href = d.sheet.url; a.hidden = false; }
+    if (d.records && d.records.url) { var rl = $("recordsLink"); if (rl) { rl.href = d.records.url; rl.hidden = false; } }
     var S = d.summary || {};
     var ops = S.Operations || S[Object.keys(S)[0]];
     var cap = S.Capital;
@@ -116,7 +117,8 @@
     var capTotal = row(cap, /^total$/i) || zero;
 
     var last = -1; income.forEach(function (v, i) { if (v > 0) last = i; });
-    if (last < 0) { $("app").innerHTML = '<p class="err">The P&amp;L doesn\'t have any rental income entered yet.</p>'; return; }
+    var noIncome = last < 0; // a new year's P&L before January's rent is in: show everything else, not a blank page
+    if (noIncome) last = 0;
 
     var ytdIn = sum(income, last), ytdOut = sum(totalOut, last), ytdProfit = sum(profit, last);
     var ytdLoans = sum(loans, last);
@@ -236,7 +238,7 @@
     var dsCls = dscr >= 1.25 ? "pos" : dscr >= 1 ? "mid" : "neg";
     var marCls = margin >= .15 ? "pos" : margin >= 0 ? "mid" : "neg";
 
-    var html = "";
+    var html = noIncome ? '<p class="err">No rental income in this year\'s P&amp;L yet, so the money numbers below are zeros. Tenants, rent, to-dos and deals still work.</p>' : "";
     var R = d.rent || { units: [] };
     var rentLate = (R.units || []).filter(function (x) { return x.status === "Late" || x.status === "Partial"; }).length;
     var rentPaid = (R.units || []).filter(function (x) { return x.status === "Paid"; }).length;
@@ -423,7 +425,7 @@
     var due = list.filter(function (x) { return x.status !== "Paid"; }), paidRows = list.filter(function (x) { return x.status === "Paid"; });
     h += !list.length ? "" : (due.length ? due.map(rentRow).join("") : '<p class="empty">Everyone has paid. 🎉</p>') +
       (paidRows.length ? '<details class="paid-fold"><summary><span class="pill pos">Paid</span> ' + paidRows.length + " home" + (paidRows.length === 1 ? "" : "s") + " · " + money(paidRows.reduce(function (t, x) { return t + x.paid; }, 0)) + '<span class="m"> Show</span></summary>' + paidRows.map(rentRow).join("") + "</details>" : "");
-    h += list.length ? "" : '<p class="empty">Add each tenant\'s rent in the P&amp;L\'s <b>Owner Tenants</b> tab and the month shows here.</p>';
+    h += list.length ? "" : '<p class="empty">Add each tenant\'s rent in the <b>Owner Tenants</b> tab (Records sheet) and the month shows here.</p>';
     if ((R.unmatched || []).length) h += '<p class="sub" style="margin:12px 0 4px"><b>Couldn\'t match to a tenant</b> (check the name in Owner Tenants):</p>' + R.unmatched.map(function (x) { return '<div class="rrow other"><span>' + esc(x.tenant) + ' <span class="m">' + money(x.amount) + " · " + esc(x.paidOn) + "</span></span></div>"; }).join("");
     if ((R.other || []).length) h += '<details style="margin-top:10px"><summary class="linkbtn">Other Innago payments, like utility bill-backs (' + R.other.length + ")</summary>" + R.other.map(function (x) { return '<div class="rrow other"><span>' + esc(x.unit || "") + ' <span class="m">' + esc(x.tenant) + " · " + money(x.amount) + " · " + esc(x.paidOn) + "</span></span></div>"; }).join("") + "</details>";
     h += '<div class="acts" style="margin-top:12px"><button type="button" class="act" data-rent-scan>Check Innago now</button>' + (R.scanned ? '<span class="m" style="align-self:center">Last checked ' + new Date(R.scanned).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + "</span>" : "") + "</div>";
@@ -585,7 +587,7 @@
         if (lastNudge) s += '<p class="m" style="margin:8px 0 0">Last rent nudge: ' + fmtDate(parseDate(lastNudge.added)) + " by " + esc(lastNudge.by) + "</p>";
         if (!tPhones.length && !tEmails.length) s += '<p class="m" style="margin:8px 0 0">Add a phone or email in the Owner Tenants tab to message them.</p>';
       } else if (u.status === "leased") {
-        s += '<p class="m" style="margin:12px 0 0">Add the tenant\'s name, phone, email and lease link to this unit\'s row in the P&amp;L\'s <b>Owner Tenants</b> tab.</p>';
+        s += '<p class="m" style="margin:12px 0 0">Add the tenant\'s name, phone, email and lease link to this unit\'s row in the <b>Owner Tenants</b> tab (Records sheet).</p>';
       }
 
       s += '<div class="h3">Notes &amp; repairs</div>';
@@ -2437,7 +2439,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-01a"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-02a"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };

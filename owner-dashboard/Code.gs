@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-01a';
+const CODE_VERSION = '2026-12-02a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -562,7 +562,7 @@ function marketRead_(m, ctx) {
 /** Our own homes with a rent on file, with zip and bedrooms from the site's listings. */
 function ownRents_() {
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    const ss = pnl_();
     const units = readListings_(ss).units || [];
     const rentBy = {};
     // Roommates each carry their share of the rent (Violet: $775 + $775), so a home's rent is the sum of its rows.
@@ -720,7 +720,7 @@ function marketToDeal(id) {
   return dealId;
 }
 /** Runs from a weekly trigger. Start it once from the editor: run installWeeklyMarketScan. */
-function weeklyMarketScan() { scanMarket_(); }
+function weeklyMarketScan(e) { if (!fromTrigger_(e)) return; scanMarket_(); }
 function installWeeklyMarketScan() {
   ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'weeklyMarketScan').forEach((t) => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('weeklyMarketScan').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(6).create();
@@ -761,7 +761,7 @@ function getDashboardData() {
 
   let ss;
   try {
-    ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    ss = pnl_();
   } catch (e) {
     throw new Error('Couldn\'t open the P&L sheet. Check PNL_SHEET_ID in the Apps Script. (Google said: ' + (e && e.message ? e.message : e) + ')');
   }
@@ -773,6 +773,7 @@ function getDashboardData() {
     team: { me: CONFIG.OWNER_NAMES[email] || email.split('@')[0], names: CONFIG.OWNERS.map((x) => CONFIG.OWNER_NAMES[x] || x.split('@')[0]) },
     generatedAt: new Date().toISOString(),
     sheet: { name: ss.getName(), url: ss.getUrl() },
+    records: { url: dealsBook_(TENANT_TAB).getUrl() },
     summary: readMonthlySummaries_(ss),
     byProperty: readOpsIncome_(ss),
     loansByProperty: readOpsBlock_(ss, /^operating loan payments$/i),
@@ -868,8 +869,16 @@ function leaseDate_(v) {
   if (/month/i.test(s)) return 'month-to-month';
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
   if (m) return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
-  m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(s);
+  if (/^(mtm|m2m)$/i.test(s)) return 'month-to-month';
+  m = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/.exec(s);
   if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return y + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2); }
+  // "Aug 31, 2027", "August 31 2027", "31-Aug-2027", "31 Aug 2027"
+  const mon = (w) => ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(String(w).slice(0, 3).toLowerCase()) + 1;
+  const out = (y, mo, d) => (mo > 0 && d >= 1 && d <= 31 ? (String(y).length === 2 ? '20' + y : y) + '-' + ('0' + mo).slice(-2) + '-' + ('0' + d).slice(-2) : '');
+  m = /^([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{2,4})$/i.exec(s);
+  if (m) return out(m[3], mon(m[1]), +m[2]);
+  m = /^(\d{1,2})[\s-]([a-z]{3,9})\.?[\s-](\d{2,4})$/i.exec(s);
+  if (m) return out(m[3], mon(m[2]), +m[1]);
   return '';
 }
 
@@ -931,7 +940,7 @@ function hubTenants_(body) {
   const want = PropertiesService.getScriptProperties().getProperty('HUB_KEY');
   if (!want) throw new Error('HUB_KEY is not set in Script Properties.');
   if (!sameSecret_(body.key, want)) throw new Error('Bad hub key.');
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const listings = readListings_(ss);
   const tenants = readTenants_(ss, listings.units || [])
     .filter((t) => t.name)
@@ -947,7 +956,7 @@ function hubEvent_(body) {
   const key = phoneKey_(ev.phone);
   if (!key) return { matched: false };
 
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const listings = readListings_(ss);
   const tenants = readTenants_(ss, listings.units || []);
   const t = tenants.find((x) => phoneKey_(x.phone) === key);
@@ -1014,7 +1023,7 @@ function setInboxStatus(row, status) {
   const email = currentEmail_();
   if (!isOwner_(email)) throw new Error('Not authorized.');
   status = status === 'New' ? 'New' : 'Handled';
-  const sh = inboxSheet_(SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID));
+  const sh = inboxSheet_(pnl_());
   row = Number(row);
   if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That message is gone. Refresh the page.');
   sh.getRange(row, 9).setValue(status);
@@ -1025,7 +1034,7 @@ function setInboxStatus(row, status) {
 function repairFromInbox(row) {
   const email = currentEmail_();
   if (!isOwner_(email)) throw new Error('Not authorized.');
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const sh = inboxSheet_(ss);
   row = Number(row);
   if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That message is gone. Refresh the page.');
@@ -1083,7 +1092,7 @@ function addRentalNote(unitId, unitName, text, status) {
   if (!unitId || !text) throw new Error('Type a note first.');
   status = NOTE_STATUSES.indexOf(status) >= 0 ? status : 'Open';
   const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  rentalNotesSheet_(SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID))
+  rentalNotesSheet_(pnl_())
     .appendRow([String(unitId), String(unitName || ''), text, status, email.split('@')[0], today, today]);
   return true;
 }
@@ -1094,7 +1103,7 @@ function setRentalNoteStatus(row, status) {
   if (!isOwner_(email)) throw new Error('Not authorized.');
   if (status === 'In progress') status = 'Scheduled';
   if (['Open', 'Scheduled', 'Done'].indexOf(status) < 0) throw new Error('Unknown status.');
-  const sh = rentalNotesSheet_(SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID));
+  const sh = rentalNotesSheet_(pnl_());
   row = Number(row);
   if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That note no longer exists.');
   sh.getRange(row, 4).setValue(status);
@@ -1111,7 +1120,7 @@ function addBalance(amount, asOf) {
   const n = num_(amount);
   if (!n) throw new Error('Enter the balance as a number.');
   const tz = Session.getScriptTimeZone();
-  const sh = balanceSheet_(SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID));
+  const sh = balanceSheet_(pnl_());
   sh.appendRow([asOf || Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), n, email.split('@')[0], 'Entered on the dashboard']);
   return true;
 }
@@ -1168,7 +1177,7 @@ function readProjects_(ss) {
 /** Checks Done on a project in the "Owner Projects" tab (it closed), so it drops off Work in progress. */
 function setProjectDone(name) {
   if (!isOwner_(currentEmail_())) throw new Error('Not authorized.');
-  const sh = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID).getSheetByName('Owner Projects');
+  const sh = pnl_().getSheetByName('Owner Projects');
   if (!sh || sh.getLastRow() < 2) throw new Error('No Owner Projects tab.');
   const v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
   const head = v[0].map((h) => String(h).trim().toLowerCase());
@@ -1226,7 +1235,7 @@ function addTodo(task, due, who) {
   if (!isOwner_(email)) throw new Error('Not authorized.');
   task = String(task || '').trim().slice(0, 300);
   if (!task) throw new Error('Type a to-do first.');
-  const sh = todoSheet_(SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID));
+  const sh = todoSheet_(pnl_());
   sh.appendRow([task, due || '', false, email.split('@')[0], Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'), '', String(who || '').trim().slice(0, 40)]);
   return true;
 }
@@ -1234,7 +1243,7 @@ function addTodo(task, due, who) {
 /** Checks a to-do off (or back on). `row` is its sheet row number. */
 function setTodoDone(row, done) {
   if (!isOwner_(currentEmail_())) throw new Error('Not authorized.');
-  const sh = todoSheet_(SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID));
+  const sh = todoSheet_(pnl_());
   row = Number(row);
   if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That to-do no longer exists.');
   sh.getRange(row, 3).setValue(!!done);
@@ -1366,7 +1375,7 @@ function allocateCell(cell, item, amount, column) {
   try {
     const m = /^(Ops|Cap)!([A-Z]+)(\d+)$/.exec(String(cell || ''));
     if (!m) throw new Error('Unknown cell.');
-    const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    const ss = pnl_();
     const sh = ss.getSheetByName(m[1]);
     const src = sh.getRange(m[2] + m[3]);
     const note = src.getNote();
@@ -1496,7 +1505,7 @@ function readOpsBlock_(ss, headRe) {
 
 function readListings_(ss) {
   try {
-    ss = ss || SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    ss = ss || pnl_();
     const res = UrlFetchApp.fetch(CONFIG.LISTINGS_URL + '?t=' + Date.now(), { muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) return { error: 'Listings returned HTTP ' + res.getResponseCode() };
     const d = JSON.parse(res.getContentText());
@@ -1590,6 +1599,29 @@ function dealsBook_(tab) {
     } finally { lock.releaseLock(); }
   }
   return ss;
+}
+
+// ---------- Records that outlive a year's P&L ----------
+// Tenants, rent, to-dos, notes, contacts, bills, texts, homes and balances live in the all-years sheet
+// (DEALS_SHEET_ID), so pointing PNL_SHEET_ID at a new year's P&L doesn't leave them behind. Each tab is
+// copied over from the P&L the first time it's asked for (dealsBook_ does the move).
+const RECORD_TABS = [TODO_TAB, BALANCE_TAB, TENANT_TAB, RENTAL_NOTES_TAB, OWNER_TEAM_TAB, RENT_TAB, INBOX_TAB,
+  'Owner Projects', 'Owner Contacts', 'Owner Contact Log', 'Owner Utility Accounts', 'Owner Utility Bills',
+  'Owner Text Log', 'Owner Properties'];
+// Owner Balance Sheet stays in the P&L for now: its formulas point at the hand-kept Owner Loans tab there.
+
+/** The P&L, except that the record tabs above are read and written in the all-years sheet. */
+function pnl_() {
+  const base = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const rec = (n) => RECORD_TABS.indexOf(n) >= 0;
+  return {
+    getSheetByName: (n) => (rec(n) ? dealsBook_(n).getSheetByName(n) : base.getSheetByName(n)),
+    insertSheet: (...a) => { const b = rec(a[0]) ? dealsBook_(a[0]) : base; return b.insertSheet(...a); },
+    getSheets: () => base.getSheets(),
+    getName: () => base.getName(),
+    getUrl: () => base.getUrl(),
+    getId: () => base.getId(),
+  };
 }
 
 function dealsSheet_() {
@@ -1696,6 +1728,8 @@ function writeDeal_(sh, row, changes) {
   const width = sh.getLastColumn();
   const range = sh.getRange(row, 1, 1, width);
   const vals = range.getValues()[0];
+  // Read-back text loses its leading apostrophe, so re-guard every text cell (a GC note like "=…" stays text).
+  for (let i = 0; i < vals.length; i++) if (typeof vals[i] === 'string') vals[i] = cellText_(vals[i]);
   Object.keys(changes).forEach((k) => { if (cols[k]) vals[cols[k] - 1] = cellValue_(k, changes[k]); });
   range.setValues([vals]);
 }
@@ -2499,7 +2533,7 @@ function saveContact(c) {
   const type = CONTACT_TYPES.indexOf(c.type) >= 0 ? c.type : 'Other';
   const stage = type === 'Prospect' ? (PROSPECT_STAGES.indexOf(c.stage) >= 0 ? c.stage : 'New') : '';
   const follow = /^\d{4}-\d{2}-\d{2}$/.test(String(c.followUp || '')) ? String(c.followUp) : '';
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const sh = contactsSheet_(ss);
   const today = ymd_(new Date());
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -2524,7 +2558,7 @@ function addContactLog(id, name, kind, note, followUp) {
   id = String(id || ''); note = String(note || '').trim().slice(0, 1500);
   if (!id) throw new Error('Pick a person first.');
   kind = LOG_KINDS.indexOf(kind) >= 0 ? kind : 'Note';
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   if (note || kind !== 'Note') logSheet_(ss).appendRow([new Date(), id, String(name || '').slice(0, 120), kind, note, ownerName_(email)].map(plainCell_));
   if (followUp !== undefined && !/^tenant:/.test(id)) {
     const c = readContacts_(ss).find((x) => x.id === id);
@@ -2537,7 +2571,7 @@ function addContactLog(id, name, kind, note, followUp) {
 function makeTenant(contactId, unitId) {
   const email = currentEmail_();
   if (!isOwner_(email)) throw new Error('Not authorized.');
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const c = readContacts_(ss).find((x) => x.id === String(contactId));
   if (!c) throw new Error('That contact no longer exists.');
   const units = (readListings_(ss).units || []);
@@ -2560,7 +2594,7 @@ function makeTenant(contactId, unitId) {
 // (Prospect) with Source "Zillow"; each message is added to their log once. Zillow never sends a phone number.
 
 /** Runs every 15 minutes from a trigger that installs itself the first time the dashboard loads. */
-function zillowLeadScan() { scanZillow_(); }
+function zillowLeadScan(e) { if (!fromTrigger_(e)) return; scanZillow_(); }
 
 /** The dashboard's "Check Zillow now" button. */
 function scanZillowNow() { requireOwner_(); return scanZillow_(); }
@@ -2608,7 +2642,7 @@ function scanZillow_() {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    const ss = pnl_();
     const sh = contactsSheet_(ss);
     const contacts = readContacts_(ss);
     const byAddr = {};
@@ -2653,7 +2687,15 @@ function ownerName_(email) { return (CONFIG.OWNER_NAMES || {})[email] || String(
 // The hub keeps every text and call on (260) 254-8558. These ask it, server to server with HUB_KEY, for one
 // tenant's history or to text a tenant. The hub only answers for numbers on the Owner Tenants list.
 
+// Texting stays off until the carrier (A2P) registration is approved and Sam and Jack have both seen a test text.
+// To turn it on: Apps Script → Project Settings → Script Properties → TEXTS_ON = yes. Anything else keeps every send blocked.
+function textsOn_() { return PropertiesService.getScriptProperties().getProperty('TEXTS_ON') === 'yes'; }
+function requireTextsOn_() {
+  if (!textsOn_()) throw new Error('Texting is off for now. Nothing was sent. (Turn it on with the TEXTS_ON script property once the carrier registration is approved.)');
+}
+
 function hubApi_(payload) {
+  if (payload && (payload.action === 'send' || payload.action === 'test')) requireTextsOn_();
   const key = PropertiesService.getScriptProperties().getProperty('HUB_KEY');
   if (!key) throw new Error('HUB_KEY is not set in Script Properties.');
   const url = PropertiesService.getScriptProperties().getProperty('BRAUN_HUB_API') || 'https://us-central1-braun-hub.cloudfunctions.net/fundApi';
@@ -2674,6 +2716,7 @@ function tenantThread(phone) {
 function tenantText(phone, text, name) {
   const email = currentEmail_();
   if (!isOwner_(email)) throw new Error('Not authorized.');
+  requireTextsOn_();
   text = String(text || '').trim();
   if (!text) throw new Error('Type a message first.');
   const r = hubApi_({ action: 'send', phone: String(phone || ''), text: text.slice(0, 1200), by: email });
@@ -2781,7 +2824,8 @@ function utilData_(ss) {
 }
 
 /** Runs once a day from a trigger (set up with installDailyBillScan). Runs as Sam, so it reads Sam's Gmail. */
-function dailyBillScan() {
+function dailyBillScan(e) {
+  if (!fromTrigger_(e)) return;
   scanBills_();
   try { scanZillow_(); } catch (e) { console.warn('Zillow scan: ' + e); }
   try { scanRent_(); } catch (e) { console.warn('Rent scan: ' + e); }
@@ -2807,7 +2851,7 @@ function scanBills_() {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    const ss = pnl_();
     const accts = readUtilAccounts_(ss);
     if (!accts.length) return { added: 0, message: 'Add your utility account numbers first.' };
     const sh = utilBillSheet_(ss);
@@ -2888,7 +2932,7 @@ function addUtilAccount(account, utility, column) {
   requireOwner_();
   const digits = digitsOf_(account);
   if (digits.length < 4) throw new Error('Type the account number from the bill.');
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const sh = utilAcctSheet_(ss);
   const hit = readUtilAccounts_(ss).filter((a) => a.digits === digits)[0];
   const row = [String(account).trim(), String(utility || '').trim().slice(0, 60), String(column || '').trim()];
@@ -2909,7 +2953,7 @@ function addUtilAccount(account, utility, column) {
 /** A bill typed in by hand (paper bill, autopay you saw on the bank statement). */
 function addUtilBill(account, amount, date) {
   const email = requireOwner_();
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const digits = digitsOf_(account);
   const a = readUtilAccounts_(ss).filter((x) => x.digits === digits || (digits.length >= 4 && x.digits.slice(-digits.length) === digits))[0];
   if (!a) throw new Error('That account isn\'t on your list yet. Add it under Utility accounts first.');
@@ -2925,7 +2969,7 @@ function addUtilBill(account, amount, date) {
 function setBillStatus(row, status) {
   requireOwner_();
   if (['', 'Ignored'].indexOf(status) < 0) throw new Error('Unknown status.');
-  const sh = utilBillSheet_(SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID));
+  const sh = utilBillSheet_(pnl_());
   row = Number(row);
   if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That bill no longer exists.');
   sh.getRange(row, 6).setValue(status);
@@ -2942,7 +2986,7 @@ function postBillToPnl(row, amountOverride) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    const ss = pnl_();
     const bsh = utilBillSheet_(ss);
     row = Number(row);
     if (!(row >= 2 && row <= bsh.getLastRow())) throw new Error('That bill no longer exists.');
@@ -3014,6 +3058,14 @@ function requireOwner_() {
 // Not Session.getActiveUser(): the script runs as Sam, so that would always be Sam.
 function currentEmail_() {
   return REQ_EMAIL_;
+}
+/**
+ * True when a time trigger of this project started the run. The web app is open to anyone (it has to be, for the
+ * GitHub pages), so a public function could otherwise be started by a stranger. A trigger's id can't be guessed.
+ */
+function fromTrigger_(e) {
+  const id = e && e.triggerUid ? String(e.triggerUid) : '';
+  return !!id && ScriptApp.getProjectTriggers().some((t) => t.getUniqueId() === id);
 }
 function isOwner_(email) {
   return !!email && CONFIG.OWNERS.map((x) => x.toLowerCase()).indexOf(email) >= 0;
@@ -3116,7 +3168,7 @@ function hubTexts_() {
 function getTexts() {
   const email = currentEmail_();
   if (!isOwner_(email)) throw new Error('Not authorized.');
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const units = (readListings_(ss).units) || [];
   const tenants = readTenants_(ss, units);
   const s = textSettings_();
@@ -3151,14 +3203,15 @@ function saveTexts(x) {
     const y = x[k] || {};
     next[k] = { on: typeof y.on === 'boolean' ? y.on : cur[k].on, days: y.days != null ? Number(y.days) : cur[k].days, text: String(y.text != null ? y.text : cur[k].text).trim().slice(0, 600) || TEXT_DEFAULTS[k].text };
   });
+  if (x.hub && x.hub.tenantMode === 'live') requireTextsOn_();
   PropertiesService.getScriptProperties().setProperty('FUND_TEXTS', JSON.stringify(next));
   if (x.hub) hubApi_({ action: 'texts.save', settings: x.hub, by: ownerName_(email) });
-  setupTextSchedule();
+  setupTextSchedule_();
   return getTexts();
 }
 
 /** One daily run sends whatever is due that day. Run this from the editor, or Save on the Texts tab. */
-function setupTextSchedule() {
+function setupTextSchedule_() {
   const s = textSettings_();
   ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'dailyTenantTexts').forEach((t) => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('dailyTenantTexts').timeBased().everyDays(1).atHour(s.hour).nearMinute(5).create();
@@ -3166,21 +3219,23 @@ function setupTextSchedule() {
 }
 
 /** Runs once a day (trigger). Sends, or in test mode only logs, the scheduled texts due today. */
-function dailyTenantTexts() {
+function dailyTenantTexts(e) {
+  if (!fromTrigger_(e)) return;
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return;
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    const ss = pnl_();
     const units = (readListings_(ss).units) || [];
     const tenants = readTenants_(ss, units);
     const hub = hubTexts_();
-    const live = hub && hub.tenantMode === 'live';
+    const on = textsOn_();
+    const live = on && hub && hub.tenantMode === 'live';
     const done = {}; readTextLog_(ss, 600).forEach((l) => { if (l.key && /^(Sent|Test)/.test(l.status)) done[l.key] = true; });
     try { scanRent_(); } catch (e) { /* Gmail hiccup: send reminders on what's already filed */ }
     const due = plannedTexts_(textSettings_(), tenants, units, new Date(), paidMonths_(ss, units, tenants)).filter((x) => !done[x.key]);
     const sh = textLogSheet_(ss);
     due.forEach((x) => {
-      let status = 'Test (not sent)';
+      let status = on ? 'Test (not sent)' : 'Off (not sent)'; // "Off" isn't counted as done, so it can still go once texting is on
       if (hub.error) status = 'Failed: ' + hub.error;
       else if (live) {
         try { hubApi_({ action: 'send', phone: x.phone, text: x.text, by: 'auto:' + x.kind }); status = 'Sent'; } catch (e) { status = 'Failed: ' + e.message; }
@@ -3196,9 +3251,10 @@ function dailyTenantTexts() {
 function groupText(text, unitId) {
   const email = currentEmail_();
   if (!isOwner_(email)) throw new Error('Not authorized.');
+  requireTextsOn_();
   text = String(text || '').trim().slice(0, 1000);
   if (!text) throw new Error('Type a message first.');
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const units = (readListings_(ss).units) || [];
   const unitBy = {}; units.forEach((u) => { unitBy[u.id] = u; });
   const list = readTenants_(ss, units).filter((t) => phoneKey_(t.phone) && (!unitId || t.unitId === unitId));
@@ -3302,7 +3358,7 @@ function rentData_(ss, units, tenants) {
 function markRentPaid(x) {
   const email = requireOwner_();
   x = x || {};
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const units = readListings_(ss).units || [];
   const u = units.find((v) => v.id === x.unitId);
   if (!u) throw new Error('Pick a rental.');
@@ -3318,7 +3374,7 @@ function markRentPaid(x) {
 /** Takes back a payment row (entered by mistake). */
 function removeRentRow(row) {
   requireOwner_();
-  const sh = rentSheet_(SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID));
+  const sh = rentSheet_(pnl_());
   row = Number(row);
   if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That payment is gone. Refresh the page.');
   sh.deleteRow(row);
@@ -3336,7 +3392,7 @@ function scanRent_() {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    const ss = pnl_();
     const units = readListings_(ss).units || [];
     const tenants = readTenants_(ss, units);
     const sh = rentSheet_(ss);
@@ -3398,6 +3454,7 @@ function setupRentTracker() {
 function testText(text) {
   const email = currentEmail_();
   if (!isOwner_(email)) throw new Error('Not authorized.');
+  requireTextsOn_();
   text = String(text || '').trim();
   if (!text) throw new Error('Nothing to send.');
   return hubApi_({ action: 'test', owner: ownerName_(email), text: '[Test] ' + text });
@@ -3430,7 +3487,7 @@ function holdingsSheet_(ss) {
 function readHoldings_(ss) {
   try {
     const sh = holdingsSheet_(ss);
-    const url = ss.getUrl().replace(/\/edit.*$/, '') + '/edit#gid=' + sh.getSheetId();
+    const url = sh.getParent().getUrl().replace(/\/edit.*$/, '') + '/edit#gid=' + sh.getSheetId();
     if (sh.getLastRow() < 2) return { rows: [], url: url };
     const v = sh.getRange(1, 1, sh.getLastRow(), Math.max(HOLD_HEAD.length, sh.getLastColumn())).getValues();
     const head = v[0].map((h) => String(h).trim().toLowerCase());
@@ -3480,7 +3537,7 @@ function getHealth() {
 
   let ss = null;
   check('P&L sheet (Google Sheets)', () => {
-    ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+    ss = pnl_();
     const need = ['Ops', 'Monthly Summaries', TENANT_TAB, OWNER_TEAM_TAB].filter((t) => !ss.getSheetByName(t));
     return need.length ? ['warn', 'Opened "' + ss.getName() + '", but missing tab(s): ' + need.join(', ')] : ['ok', 'Opened "' + ss.getName() + '"'];
   });
@@ -3581,7 +3638,7 @@ function readBalanceSheet_(ss) {
   try {
     let sh = ss.getSheetByName(BS_TAB);
     if (!sh) { sh = ss.insertSheet(BS_TAB); sh.appendRow(BS_HEAD); sh.setFrozenRows(1); }
-    const url = ss.getUrl().replace(/\/edit.*$/, '') + '/edit#gid=' + sh.getSheetId();
+    const url = sh.getParent().getUrl().replace(/\/edit.*$/, '') + '/edit#gid=' + sh.getSheetId();
     if (sh.getLastRow() < 2) return { rows: [], url: url };
     const v = sh.getRange(1, 1, sh.getLastRow(), BS_HEAD.length).getValues();
     const head = v[0].map((h) => String(h).trim().toLowerCase());
@@ -3626,7 +3683,8 @@ function refreshHomeComps(force) {
   installQuarterlyValues_();
   return refreshHomeComps_(!!force, currentEmail_());
 }
-function quarterlyValueRefresh() {
+function quarterlyValueRefresh(e) {
+  if (!fromTrigger_(e)) return;
   if ([0, 3, 6, 9].indexOf(new Date().getMonth()) < 0) return; // the trigger fires monthly; work only in quarter months
   refreshHomeComps_(false, 'Quarterly refresh');
 }
@@ -3635,7 +3693,7 @@ function installQuarterlyValues_() {
   ScriptApp.newTrigger('quarterlyValueRefresh').timeBased().onMonthDay(1).atHour(5).create();
 }
 function refreshHomeComps_(force, by) {
-  const ss = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const ss = pnl_();
   const sh = holdingsSheet_(ss);
   let head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
   if (head.indexOf('Comps pulled') < 0) { sh.getRange(1, head.length + 1).setValue('Comps pulled'); head.push('Comps pulled'); }
