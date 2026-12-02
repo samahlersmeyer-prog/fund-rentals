@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02c';
+const CODE_VERSION = '2026-12-02d';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -33,7 +33,7 @@ const CONFIG = {
   // Repair helpers: they sign in to /repairs/ only, see repairs (address, tenant name and phone, what's wrong) and nothing
   // else, take or pass each new one, and can approve a job up to `limit` dollars; anything over waits for an owner's OK.
   // Their cell (for the dashboard's "Text Joe") goes in the HELPER_PHONE script property, never here.
-  HELPERS: { 'braunrealestate@gmail.com': { name: 'Joe', limit: 300 } },
+  HELPERS: { 'braunrealestatefw@gmail.com': { name: 'Joe', limit: 300 } },
 
   // The OAuth client ID from Google Cloud (ends in .apps.googleusercontent.com). Must match
   // GOOGLE_CLIENT_ID in portal-config.js. Not a secret: it only says which site the sign-in is for.

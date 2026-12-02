@@ -51,7 +51,7 @@ const same = (a, b, msg) => assert.strictEqual(JSON.stringify(a), JSON.stringify
 const row = 2; // a plain row number is accepted (no fingerprint)
 
 // The note tab gets the new columns, and an old row reads as not sent to Joe.
-T.setEmail('braunrealestate@gmail.com');
+T.setEmail('braunrealestatefw@gmail.com');
 assert.strictEqual(T.getRepairs().repairs.length, 0, 'not sent to Joe yet');
 assert.strictEqual(notes.rows[0][7], 'Helper', 'header added');
 
@@ -63,7 +63,7 @@ T.repairHelper(row, 'ask');
 assert.strictEqual(notes.rows[1][7], 'Asked');
 
 // Joe sees it with the tenant's phone, takes it, and prices it under his limit.
-T.setEmail('braunrealestate@gmail.com');
+T.setEmail('braunrealestatefw@gmail.com');
 const r = T.getRepairs();
 assert.strictEqual(r.repairs[0].tenants[0].phone, '(260) 555-0101');
 assert.strictEqual(r.limit, 300);
@@ -80,7 +80,7 @@ assert.throws(() => T.updateRepair(row, { approve: true }), /Only Sam or Jack/);
 T.setEmail('sam.ahlersmeyer@gmail.com');
 T.updateRepair(row, { approve: true });
 assert.strictEqual(notes.rows[1][7], 'Taking it');
-T.setEmail('braunrealestate@gmail.com');
+T.setEmail('braunrealestatefw@gmail.com');
 T.updateRepair(row, { status: 'Done' });
 assert.strictEqual(notes.rows[1][3], 'Done');
 
