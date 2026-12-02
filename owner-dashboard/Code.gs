@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02a';
+const CODE_VERSION = '2026-12-02b';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -1004,7 +1004,7 @@ function readTenantInbox_(ss) {
   const n = Math.min(80, sh.getLastRow() - 1);
   const start = sh.getLastRow() - n + 1;
   return sh.getRange(start, 1, n, INBOX_HEAD.length).getValues().map((r, i) => ({
-    row: start + i,
+    row: rowRef_(INBOX_TAB, start + i, r),
     when: r[0] instanceof Date ? r[0].toISOString() : String(r[0] || ''),
     unitId: String(r[1] || ''),
     unit: String(r[2] || ''),
@@ -1024,8 +1024,7 @@ function setInboxStatus(row, status) {
   if (!isOwner_(email)) throw new Error('Not authorized.');
   status = status === 'New' ? 'New' : 'Handled';
   const sh = inboxSheet_(pnl_());
-  row = Number(row);
-  if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That message is gone. Refresh the page.');
+  row = checkRow_(sh, INBOX_TAB, row, 'That message is gone. Refresh the page.');
   sh.getRange(row, 9).setValue(status);
   return true;
 }
@@ -1036,8 +1035,7 @@ function repairFromInbox(row) {
   if (!isOwner_(email)) throw new Error('Not authorized.');
   const ss = pnl_();
   const sh = inboxSheet_(ss);
-  row = Number(row);
-  if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That message is gone. Refresh the page.');
+  row = checkRow_(sh, INBOX_TAB, row, 'That message is gone. Refresh the page.');
   const r = sh.getRange(row, 1, 1, INBOX_HEAD.length).getValues()[0];
   const unitId = String(r[1] || ''), unit = String(r[2] || ''), tenant = String(r[3] || ''), text = String(r[6] || '').trim().replace(/\s+/g, ' ');
   if (!unitId) throw new Error('That message isn\'t tied to a rental.');
@@ -1074,7 +1072,7 @@ function readRentalNotes_(ss) {
   const tz = Session.getScriptTimeZone();
   const day = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : String(x || ''));
   return sh.getRange(2, 1, sh.getLastRow() - 1, NOTE_HEAD.length).getValues().map((r, i) => ({
-    row: i + 2,
+    row: rowRef_(RENTAL_NOTES_TAB, i + 2, r),
     unitId: String(r[0] || '').trim(),
     text: String(r[2] || '').trim(),
     status: /^in progress$/i.test(String(r[3]).trim()) ? 'Scheduled' : NOTE_STATUSES.indexOf(String(r[3]).trim()) >= 0 ? String(r[3]).trim() : 'Open',
@@ -1104,8 +1102,7 @@ function setRentalNoteStatus(row, status) {
   if (status === 'In progress') status = 'Scheduled';
   if (['Open', 'Scheduled', 'Done'].indexOf(status) < 0) throw new Error('Unknown status.');
   const sh = rentalNotesSheet_(pnl_());
-  row = Number(row);
-  if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That note no longer exists.');
+  row = checkRow_(sh, RENTAL_NOTES_TAB, row, 'That note no longer exists.');
   sh.getRange(row, 4).setValue(status);
   sh.getRange(row, 7).setValue(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd') + ' · ' + email.split('@')[0]);
   return true;
@@ -1244,8 +1241,7 @@ function addTodo(task, due, who) {
 function setTodoDone(row, done) {
   if (!isOwner_(currentEmail_())) throw new Error('Not authorized.');
   const sh = todoSheet_(pnl_());
-  row = Number(row);
-  if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That to-do no longer exists.');
+  row = checkRow_(sh, TODO_TAB, row, 'That to-do no longer exists.');
   sh.getRange(row, 3).setValue(!!done);
   return true;
 }
@@ -1268,7 +1264,7 @@ function readTodos_(ss) {
   if (!sh || sh.getLastRow() < 2) return [];
   const v = sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(7, sh.getMaxColumns())).getValues();
   return v.map((r, i) => ({
-    row: i + 2,
+    row: rowRef_(TODO_TAB, i + 2, r),
     task: String(r[0] || '').trim(),
     due: r[1] instanceof Date ? Utilities.formatDate(r[1], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(r[1] || ''),
     done: r[2] === true || /^(true|yes|x|done)$/i.test(String(r[2]).trim()),
@@ -1590,7 +1586,8 @@ function dealsBook_(tab) {
       const pnl = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
       const old = pnl.getSheetByName(tab);
       if (old && !ss.getSheetByName(tab)) {
-        old.copyTo(ss).setName(tab);
+        const copy = old.copyTo(ss);
+        try { copy.setName(tab); } catch (e) { ss.deleteSheet(copy); return ss; } // another request moved it a moment ago
         old.setName(tab + ' (moved)');
         old.getRange('A1').setNote('Moved to the "' + ss.getName() + '" sheet on ' + new Date().toDateString() + '. Edit it there; this copy is no longer read.');
         const blank = ss.getSheetByName('Sheet1');
@@ -2064,7 +2061,7 @@ function readComps_() {
     const sold = get(r, 'Sold date');
     const cond = String(get(r, 'Condition') || '').trim();
     return {
-      row: i + 2,
+      row: rowRef_(COMPS_TAB, i + 2, r),
       address: address,
       zip: String(get(r, 'Zip') || '').replace(/\D/g, '').slice(0, 5) || zipOf_(address),
       sold: sold instanceof Date ? Utilities.formatDate(sold, tz, 'yyyy-MM-dd') : String(sold || '').trim(),
@@ -2173,10 +2170,12 @@ function setCompCondition(row, cond, address) {
 
 function deleteComp(row) {
   requireOwner_();
-  const sh = compsSheet_();
-  row = Number(row);
-  if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That comp no longer exists.');
-  sh.deleteRow(row);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = compsSheet_();
+    sh.deleteRow(checkRow_(sh, COMPS_TAB, row, 'That comp no longer exists.'));
+  } finally { lock.releaseLock(); }
   return true;
 }
 
@@ -2787,7 +2786,7 @@ function readUtilBills_(ss) {
   const tz = Session.getScriptTimeZone();
   const day = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : String(x || ''));
   return sh.getRange(2, 1, sh.getLastRow() - 1, UTIL_BILL_HEAD.length).getValues().map((r, i) => ({
-    row: i + 2,
+    row: rowRef_(UTIL_BILL_TAB, i + 2, r),
     date: day(r[0]),
     utility: String(r[1] || ''),
     account: String(r[2] || ''),
@@ -2944,7 +2943,7 @@ function addUtilAccount(account, utility, column) {
     if (b.status || b.column) return;
     const bd = digitsOf_(b.account);
     if (bd && (bd === digits || (bd.length >= 4 && digits.slice(-bd.length) === bd) || (bd.length >= 4 && digits.slice(-4) === bd.slice(-4)))) {
-      bsh.getRange(b.row, 2, 1, 3).setValues([[row[1] || b.utility, row[0], row[2]]]);
+      bsh.getRange(Math.floor(b.row), 2, 1, 3).setValues([[row[1] || b.utility, row[0], row[2]]]);
     }
   });
   return true;
@@ -2970,8 +2969,7 @@ function setBillStatus(row, status) {
   requireOwner_();
   if (['', 'Ignored'].indexOf(status) < 0) throw new Error('Unknown status.');
   const sh = utilBillSheet_(pnl_());
-  row = Number(row);
-  if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That bill no longer exists.');
+  row = checkRow_(sh, UTIL_BILL_TAB, row, 'That bill no longer exists.');
   sh.getRange(row, 6).setValue(status);
   return true;
 }
@@ -2988,9 +2986,8 @@ function postBillToPnl(row, amountOverride) {
   try {
     const ss = pnl_();
     const bsh = utilBillSheet_(ss);
-    row = Number(row);
-    if (!(row >= 2 && row <= bsh.getLastRow())) throw new Error('That bill no longer exists.');
-    const b = readUtilBills_(ss).filter((x) => x.row === row)[0];
+    row = checkRow_(bsh, UTIL_BILL_TAB, row, 'That bill no longer exists.');
+    const b = readUtilBills_(ss).filter((x) => Math.floor(x.row) === row)[0];
     if (b.status === 'Posted') throw new Error('Already posted on ' + b.postedOn + '.');
     const amount = amountOverride !== undefined && amountOverride !== '' && amountOverride != null ? num_(amountOverride) : b.amount;
     if (!(amount > 0)) throw new Error('This bill has no amount. Type it in first.');
@@ -3067,6 +3064,31 @@ function fromTrigger_(e) {
   const id = e && e.triggerUid ? String(e.triggerUid) : '';
   return !!id && ScriptApp.getProjectTriggers().some((t) => t.getUniqueId() === id);
 }
+// ---------- Rows that might have moved ----------
+// The page gets each row number with a short fingerprint of that row added after the dot (12.04417). If someone
+// sorted, inserted or deleted rows in the sheet since the page loaded, the fingerprint won't match and the write is
+// refused, instead of landing on whatever row is there now. A plain whole number (an old page) is still accepted.
+const ROW_KEYS = {}; // tab → the columns (1-based) that identify a row; filled in below once the tab names exist
+function rowSig_(vals, cols) {
+  const s = cols.map((c) => { const v = vals[c - 1]; return v instanceof Date ? v.getTime() : String(v == null ? '' : v).trim(); }).join('|');
+  let h = 7;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 99991;
+  return h;
+}
+function rowRef_(tab, row, vals) { return row + rowSig_(vals, ROW_KEYS[tab]) / 100000; }
+/** Returns the whole row number for a write, or throws if the row isn't the one the page showed. */
+function checkRow_(sh, tab, ref, gone) {
+  ref = Number(ref);
+  const row = Math.floor(ref);
+  if (!(row >= 2 && row <= sh.getLastRow())) throw new Error(gone || 'That row no longer exists. Refresh the page.');
+  if (ref !== row) {
+    const cols = ROW_KEYS[tab];
+    const vals = sh.getRange(row, 1, 1, Math.max.apply(null, cols)).getValues()[0];
+    if (Math.round((ref - row) * 100000) !== rowSig_(vals, cols)) throw new Error('The sheet changed since this page loaded. Refresh and try again.');
+  }
+  return row;
+}
+
 function isOwner_(email) {
   return !!email && CONFIG.OWNERS.map((x) => x.toLowerCase()).indexOf(email) >= 0;
 }
@@ -3300,7 +3322,7 @@ function readRent_(ss) {
   const day = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : String(x || ''));
   const month = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM') : String(x || '').trim().slice(0, 7));
   return sh.getRange(2, 1, sh.getLastRow() - 1, RENT_HEAD.length).getValues().map((r, i) => ({
-    row: i + 2, month: month(r[0]), unitId: String(r[1] || '').trim(), unit: String(r[2] || ''), tenant: String(r[3] || ''),
+    row: rowRef_(RENT_TAB, i + 2, r), month: month(r[0]), unitId: String(r[1] || '').trim(), unit: String(r[2] || ''), tenant: String(r[3] || ''),
     amount: num_(r[4]), paidOn: day(r[5]), kind: String(r[6] || 'Rent'), method: String(r[7] || ''), note: String(r[8] || ''), ref: String(r[9] || ''),
   })).filter((x) => x.month);
 }
@@ -3374,10 +3396,12 @@ function markRentPaid(x) {
 /** Takes back a payment row (entered by mistake). */
 function removeRentRow(row) {
   requireOwner_();
-  const sh = rentSheet_(pnl_());
-  row = Number(row);
-  if (!(row >= 2 && row <= sh.getLastRow())) throw new Error('That payment is gone. Refresh the page.');
-  sh.deleteRow(row);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = rentSheet_(pnl_());
+    sh.deleteRow(checkRow_(sh, RENT_TAB, row, 'That payment is gone. Refresh the page.'));
+  } finally { lock.releaseLock(); }
   return true;
 }
 
@@ -3721,3 +3745,13 @@ function refreshHomeComps_(force, by) {
   });
   return out;
 }
+
+// Which columns identify a row, per tab (see checkRow_). Status columns are left out so a status change keeps the key.
+Object.assign(ROW_KEYS, {
+  [TODO_TAB]: [1, 2, 5],            // Task, Due, Added on
+  [RENTAL_NOTES_TAB]: [1, 3, 6],    // Unit ID, Note, Added on
+  [INBOX_TAB]: [1, 5, 7],           // When, Phone, Message
+  [COMPS_TAB]: [1, 3, 4],           // Address, Sold date, Sold price
+  [UTIL_BILL_TAB]: [1, 3, 9],       // Bill date, Account #, Message ID
+  [RENT_TAB]: [1, 2, 6, 10],        // Month, Unit ID, Paid on, Ref
+});
