@@ -11,4 +11,5 @@ This repo ships skills in `.claude/skills/` (brainstorming executing-plans hallm
 - **It's public**, and GitHub Pages serves every file. Never commit screenshots, exports or anything with owner numbers, tenant details or deal prices (`.gitignore` blocks root images). Private data lives only in the P&L and deals sheets, read through `owner-dashboard/Code.gs`.
 - **Changed `Code.gs`?** Bump `CODE_VERSION` in `Code.gs` and `SERVER_VERSION` in `dashboard/dashboard.js` to the same value. The Growth tab's Connections check shows a red "Server code" line until the live Apps Script matches.
 - **Finance math** (returns, pay-down order, reserves) lives in `dashboard/finance.js`; run `node tests/finance.test.js` after changing it.
-- **Never send real texts while testing.** Tenant texting stays off until the A2P registration is approved and Sam and Jack both see a test text.
+- **Never send real texts while testing.** Tenant texting stays off until the A2P registration is approved and Sam and Jack both see a test text; the server refuses every send unless the `TEXTS_ON` script property is `yes`.
+- **Record tabs** (tenants, rent, to-dos, notes, contacts, bills, text log, homes, projects) live in the all-years sheet via `pnl_()` / `RECORD_TABS` in `Code.gs`, not the yearly P&L.
