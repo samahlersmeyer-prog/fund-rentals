@@ -1469,7 +1469,7 @@
   }
 
   var REFRESH_IC = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>';
-  document.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("[data-refresh]")) { var b = e.target.closest("[data-refresh]"); b.classList.add("spin"); load(); } });
+  document.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("[data-refresh]")) { var b = e.target.closest("[data-refresh]"); b.classList.add("spin"); load(true); } });
   function kpi(label, value, hint) { return '<div class="kpi"><div class="l">' + label + '</div><div class="v">' + value + '</div><div class="h">' + hint + "</div></div>"; }
 
   function chart(inc, out, prof, last) {
@@ -2502,7 +2502,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-02k"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-02l"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -3392,7 +3392,7 @@
   document.addEventListener("click", blockStale, true);
   document.addEventListener("submit", blockStale, true);
 
-  function load() {
+  function load(force) {
     var wait = "Saved numbers. Getting the latest…";
     if (stale) setStale(wait);
     else if (!LAST && FundAPI.signedIn()) {
@@ -3405,7 +3405,7 @@
     }).withFailureHandler(function (e) {
       if (stale && !(e && e.auth)) return setStale("Can't reach the server. Showing your last saved numbers.", true);
       fail(e);
-    }).getDashboardData();
+    }).getDashboardData(!!force);
   }
   var autoOpen = false;
   document.addEventListener("toggle", function (e) {

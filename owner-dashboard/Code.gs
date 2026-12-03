@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02k';
+const CODE_VERSION = '2026-12-02l';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -286,9 +286,11 @@ function doPost(e) {
       return json({ ok: true, result: deal });
     }
     if (body.action === 'bid.submit') {
+      dashCacheClear_();
       return json({ ok: true, result: submitBid(body.bid, body.k, body.data) });
     }
     if (body.action === 'hub.event') {
+      dashCacheClear_();
       return json({ ok: true, result: hubEvent_(body) });
     }
     if (body.action === 'hub.tenants') {
@@ -298,6 +300,7 @@ function doPost(e) {
       return json({ ok: true, result: hubComps_(body) });
     }
     if (body.action === 'repair.request') {
+      dashCacheClear_();
       return json({ ok: true, result: repairRequest_(body) });
     }
     const fn = OWNER_ACTIONS[body.action] || HELPER_ACTIONS[body.action];
@@ -312,7 +315,12 @@ function doPost(e) {
     }
     REQ_EMAIL_ = email;
     const args = Array.isArray(body.args) ? body.args : [];
+    // Anything but a read can change what the dashboard shows. Cleared before and after, so a dashboard load
+    // running alongside the write can't put back an older copy.
+    const read = /^get/.test(body.action) || body.action === 'tenantThread';
+    if (!read) dashCacheClear_();
     const out = { ok: true, result: fn().apply(null, args) };
+    if (!read) dashCacheClear_();
     if (fresh) out.session = makeSession_(email); // the page keeps this, so Google sign-in is needed once a month, not once an hour
     return json(out);
   } catch (err) {
@@ -777,9 +785,54 @@ function verifySession_(tok) {
 }
 
 /** Called from the page. Returns plain data; the page does the math and drawing. */
-function getDashboardData() {
+// ---------- dashboard cache ----------
+// Building the dashboard reads ~20 tabs across two spreadsheets (~10 seconds). The built copy is kept for a few
+// minutes and thrown away the moment anything is written: any owner/helper action other than a read, the hub,
+// the bid page, the tenant repair form, and every scheduled job (fromTrigger_). Hand edits in the sheet show
+// within DASH_TTL_, or right away with the dashboard's refresh button (force).
+const DASH_TTL_ = 300;
+const DASH_KEY_ = 'dash_v1';
+function dashCacheClear_() { try { CacheService.getScriptCache().remove(DASH_KEY_); } catch (e) { /* cache is best effort */ } }
+function dashCacheGet_() {
+  try {
+    const c = CacheService.getScriptCache(), head = c.get(DASH_KEY_);
+    if (!head) return null;
+    const h = JSON.parse(head), keys = [];
+    for (let i = 0; i < h.n; i++) keys.push(DASH_KEY_ + '_' + h.id + '_' + i);
+    const parts = c.getAll(keys), b64 = keys.map((k) => parts[k]);
+    if (b64.some((x) => !x)) return null;
+    const blob = Utilities.newBlob(Utilities.base64Decode(b64.join('')), 'application/x-gzip');
+    return JSON.parse(Utilities.ungzip(blob).getDataAsString());
+  } catch (e) { return null; }
+}
+function dashCachePut_(d) {
+  try {
+    const b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(d), 'application/json')).getBytes());
+    const id = Date.now().toString(36), size = 90000, put = {};
+    let n = 0;
+    for (let i = 0; i < b64.length; i += size) put[DASH_KEY_ + '_' + id + '_' + (n++)] = b64.slice(i, i + size);
+    if (n > 8) return; // too big to cache; just rebuild each time
+    const c = CacheService.getScriptCache();
+    c.putAll(put, DASH_TTL_ + 30);
+    c.put(DASH_KEY_, JSON.stringify({ id: id, n: n }), DASH_TTL_);
+  } catch (e) { /* best effort */ }
+}
+
+/** The owner dashboard's data. `force` (the refresh button) skips the cached copy. */
+function getDashboardData(force) {
   const email = currentEmail_();
   if (!isOwner_(email)) throw new Error('Not authorized.');
+  let d = force ? null : dashCacheGet_();
+  if (d) d.cached = true;
+  else { d = buildDashboardData_(); dashCachePut_(d); }
+  // The parts that depend on who's asking are set on the way out, so one cached copy serves Sam, Jack and Emily.
+  d.user = email;
+  d.team = { me: CONFIG.OWNER_NAMES[email] || email.split('@')[0], names: CONFIG.OWNERS.map((x) => CONFIG.OWNER_NAMES[x] || x.split('@')[0]) };
+  return d;
+}
+
+function buildDashboardData_() {
+  const email = currentEmail_();
 
   let ss;
   try {
@@ -3251,7 +3304,9 @@ function currentEmail_() {
  */
 function fromTrigger_(e) {
   const id = e && e.triggerUid ? String(e.triggerUid) : '';
-  return !!id && ScriptApp.getProjectTriggers().some((t) => t.getUniqueId() === id);
+  const ok = !!id && ScriptApp.getProjectTriggers().some((t) => t.getUniqueId() === id);
+  if (ok) dashCacheClear_(); // scheduled jobs write (Zillow leads, bills, texts, values): show their results
+  return ok;
 }
 // ---------- Rows that might have moved ----------
 // The page gets each row number with a short fingerprint of that row added after the dot (12.04417). If someone
