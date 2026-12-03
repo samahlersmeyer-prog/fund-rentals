@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02g';
+const CODE_VERSION = '2026-12-02h';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -969,7 +969,9 @@ function hubTenants_(body) {
   const tenants = readTenants_(ss, listings.units || [])
     .filter((t) => t.name)
     .map((t) => ({ unitId: t.unitId, unit: t.unit, name: t.name, phone: t.phone }));
-  return { tenants: tenants, owners: (listings.owners || []).map((o) => ({ name: o.name, phone: o.phone })) };
+  // Applicants, contractors and deal people with a phone: the hub shows the portal their conversations too.
+  const contacts = readContacts_(ss).filter((c) => phoneKey_(c.phone)).map((c) => ({ name: c.name, phone: c.phone, type: c.type }));
+  return { tenants: tenants, owners: (listings.owners || []).map((o) => ({ name: o.name, phone: o.phone })), contacts: contacts };
 }
 
 function hubEvent_(body) {
@@ -986,7 +988,8 @@ function hubEvent_(body) {
   const tenant = tenants.find((x) => phoneKey_(x.phone) === key);
   // Applicants, contractors and anyone else the hub sends (Joe's listing traffic stays there) are filed too,
   // without a rental. matched stays false so the hub never runs tenant automations for them.
-  const t = tenant || { unitId: '', unit: '', name: String(ev.name || '').trim().replace(/^[=+\-@]+/, ''), phone: ev.phone };
+  const known = tenant ? null : readContacts_(ss).find((c) => phoneKey_(c.phone) === key); // an applicant or contractor we know
+  const t = tenant || { unitId: '', unit: '', name: (known ? known.name : String(ev.name || '').trim()).replace(/^[=+\-@]+/, ''), phone: ev.phone };
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
