@@ -20,6 +20,10 @@
   var sum = function (a, upto) { var t = 0; for (var i = 0; i <= upto; i++) t += a[i] || 0; return t; };
   var parseDate = function (s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
   var fmtDate = function (d) { return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
+  // Repair visits and showings carry a time, "2026-12-04T14:00", for the Rentals calendar. Older visits are free text.
+  var isWhen = function (v) { return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(v || "")); };
+  var fmtTime = function (v) { return new Date(v).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(":00", "").replace(" ", "").toLowerCase(); };
+  var fmtWhen = function (v) { return isWhen(v) ? new Date(v).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) + ", " + fmtTime(v) : String(v || ""); };
 
   // Find a row by label, forgiving of small wording differences in the sheet.
   function row(section, re) {
@@ -297,7 +301,8 @@
     var waitingMsgs = (d.tenantInbox || []).filter(function (m) { return m.status !== "Handled"; }).length;
     var subBtn = function (id, label, n) { return '<button type="button" data-sub="' + id + '" aria-pressed="' + (rentalsSub === id) + '">' + label + (n ? ' <span class="badge">' + n + "</span>" : "") + "</button>"; };
     html += panel("rentals");
-    html += '<div class="subnav seg" role="group" aria-label="Rentals view">' + subBtn("rent", "Rent", rentLate) + subBtn("homes", "Homes") + subBtn("msgs", "Messages", waitingMsgs) + subBtn("leads", "Leads", newLeads) + "</div>";
+    html += '<div class="subnav seg" role="group" aria-label="Rentals view">' + subBtn("rent", "Rent", rentLate) + subBtn("homes", "Homes") + subBtn("msgs", "Messages", waitingMsgs) + subBtn("leads", "Leads", newLeads) + subBtn("cal", "Calendar", calToday(d)) + "</div>";
+    html += '<div class="sub-view" data-view="cal"' + (rentalsSub === "cal" ? "" : " hidden") + ">" + calendarCard(d) + "</div>";
     html += '<div class="sub-view" data-view="leads"' + (rentalsSub === "leads" ? "" : " hidden") + ">" + leadsCard(d) + "</div>";
     html += '<div class="sub-view" data-view="rent"' + (rentalsSub === "rent" ? "" : " hidden") + ">" + rentCard(d, false) + "</div>";
     html += '<div class="sub-view" data-view="msgs"' + (rentalsSub === "msgs" ? "" : " hidden") + ">" + inboxCard(d) + tenantHubCard(d);
@@ -614,7 +619,8 @@
     return '<div class="rnote"><span>' + esc(n.text) + '<span class="m">' + [n.by ? "Added by " + esc(n.by) : "", n.added ? fmtDate(parseDate(n.added)) : "", n.status === "Done" && n.updated ? "done " + esc(n.updated) : ""].filter(Boolean).join(" · ") + "</span>" +
       (h.sub.length ? '<span class="m">' + h.sub.join(" · ") + "</span>" : "") +
       (n.status !== "Done" && h.acts(u ? u.address : n.unitId) ? '<span class="acts" style="margin-top:6px">' + h.acts(u ? u.address : n.unitId) + "</span>" : "") + "</span>" +
-      '<select class="' + cls + '" data-note-row="' + n.row + '" aria-label="Status">' + ["Open", "Scheduled", "Done"].map(function (st) { return "<option" + (st === n.status ? " selected" : "") + ">" + st + "</option>"; }).join("") + "</select></div>";
+      '<span class="rn-side"><select class="' + cls + '" data-note-row="' + n.row + '" aria-label="Status">' + ["Open", "Scheduled", "Done"].map(function (st) { return "<option" + (st === n.status ? " selected" : "") + ">" + st + "</option>"; }).join("") + "</select>" +
+      (n.status !== "Done" ? '<input type="datetime-local" class="rn-when" data-visit-row="' + n.row + '" data-status="' + esc(n.status) + '" value="' + (isWhen(n.visit) ? esc(n.visit) : "") + '" aria-label="When it\'s scheduled" title="When it\'s scheduled (shows on the Rentals calendar)">' : "") + "</span></div>";
   }
   /**
    * Joe (the repair helper) on a repair: where it stands with him, the job details, and what an owner can do next:
@@ -631,7 +637,7 @@
     out.sub = [
       n.helper === "Asked" ? (age >= 1 ? '<b class="late">' + who + " hasn't answered</b>" : "Sent to " + who) :
         n.helper === "Taking it" ? who + " has it" : out.needsOk ? '<b class="late">' + who + " needs your OK</b>" : n.helper === "Passed" ? '<b class="late">' + who + " passed</b>" : "",
-      n.trade ? esc(n.trade) : "", n.pro ? "Pro: " + esc(n.pro) : "", n.visit ? "Visit: " + esc(n.visit) : "", n.cost ? "Cost " + money(n.cost) : "", n.details ? esc(n.details) : "",
+      n.trade ? esc(n.trade) : "", n.pro ? "Pro: " + esc(n.pro) : "", n.visit ? "Visit: " + esc(fmtWhen(n.visit)) : "", n.cost ? "Cost " + money(n.cost) : "", n.details ? esc(n.details) : "",
     ].filter(Boolean);
     out.acts = function (address) {
       var a = "";
@@ -1411,6 +1417,15 @@
       var hdone = function () { load(); }, hbad = function (err) { hbtn.disabled = false; window.alert((err && err.message) || err); };
       if (hbtn.hasAttribute("data-approve")) FundAPI.run.withSuccessHandler(hdone).withFailureHandler(hbad).updateRepair(+hbtn.getAttribute("data-approve"), { approve: true });
       else FundAPI.run.withSuccessHandler(hdone).withFailureHandler(hbad).repairHelper(+hbtn.getAttribute("data-helper"), hbtn.getAttribute("data-choice"));
+      return;
+    }
+    var vis = e.target.closest && e.target.closest("input[data-visit-row]");
+    if (vis) {
+      // A time on an open repair means it's scheduled.
+      var vf = { visit: vis.value };
+      if (vis.value && vis.getAttribute("data-status") === "Open") vf.status = "Scheduled";
+      vis.disabled = true;
+      FundAPI.run.withSuccessHandler(load).withFailureHandler(function (err) { vis.disabled = false; window.alert((err && err.message) || err); }).updateRepair(+vis.getAttribute("data-visit-row"), vf);
       return;
     }
     var sel = e.target.closest && e.target.closest("select[data-note-row]");
@@ -2486,7 +2501,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-02e"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-02f"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -2985,7 +3000,7 @@
     x.innerHTML = '<div class="pd-in"><header class="pd-head"><h2>' + (c.id ? "Edit " + esc(c.name) : applicant ? "Add an applicant" : "Add a deal contact") + '</h2><button type="button" class="pd-x" data-pd-close aria-label="Close">×</button></header>' +
       '<form class="pd-form" id="pdForm" data-id="' + esc(c.id || "") + '">' + f("name", "Name", c.name, "text", " required maxlength=\"120\"") +
       (applicant
-        ? '<input type="hidden" name="type" value="Prospect"><div class="pd-2"><label>Stage<select name="stage">' + crm.stages.map(function (st) { return "<option" + (st === (c.stage || "New") ? " selected" : "") + ">" + st + "</option>"; }).join("") + "</select></label>" + f("followUp", "Next follow-up", c.followUp, "date") + "</div>"
+        ? '<input type="hidden" name="type" value="Prospect"><div class="pd-2"><label>Stage<select name="stage">' + crm.stages.map(function (st) { return "<option" + (st === (c.stage || "New") ? " selected" : "") + ">" + st + "</option>"; }).join("") + "</select></label>" + f("followUp", "Next follow-up", c.followUp, "date") + "</div>" + f("showing", "Showing (goes on the Rentals calendar)", c.showing, "datetime-local")
         : '<div class="pd-2"><label>Role<select name="type">' + DEAL_TYPES.map(function (t) { return "<option" + (t === c.type ? " selected" : "") + ">" + t + "</option>"; }).join("") + "</select></label>" + f("followUp", "Next follow-up", c.followUp, "date") + "</div>") +
       '<div class="pd-2">' + f("phone", "Phone", c.phone, "tel") + f("email", "Email", c.email, "email") + "</div>" +
       '<label>' + (applicant ? "Unit they want" : "Property (ties them to a deal)") + '<input name="property" list="pdUnits" value="' + esc(c.property || "") + '" placeholder="' + (applicant ? "Which unit" : "Which house, if any") + '"></label>' +
@@ -3185,6 +3200,56 @@
       return Object.assign({}, c, { lastMsg: msgs[0] || null, msgCount: msgs.length });
     }).sort(function (a, b) { return String((b.lastMsg || {}).when || b.updated).localeCompare(String((a.lastMsg || {}).when || a.updated)); });
   }
+  // ----- Rentals calendar: repair visits and showings, from now through the next five weeks -----
+  function calItems(d) {
+    var unitBy = {}; ((d.portfolio && d.portfolio.units) || []).forEach(function (u) { unitBy[u.id] = u; });
+    var out = [], untimed = [];
+    (d.rentalNotes || []).filter(function (n) { return n.status === "Open" || n.status === "Scheduled"; }).forEach(function (n) {
+      var u = unitBy[n.unitId] || {}, it = { kind: "Repair", title: n.text, where: u.address || n.unitId, who: n.pro || "", when: n.visit, note: n };
+      if (isWhen(n.visit)) out.push(it); else if (n.status === "Scheduled") untimed.push(it);
+    });
+    (d.contacts || []).filter(function (c) { return c.type === "Prospect" && c.stage !== "Lost" && c.stage !== "Leased"; }).forEach(function (c) {
+      var it = { kind: "Showing", title: c.name, where: c.property, who: "", when: c.showing, key: "c:" + c.id };
+      if (isWhen(c.showing)) out.push(it); else if (c.stage === "Showing set") untimed.push(it);
+    });
+    return { timed: out.sort(function (a, b) { return a.when.localeCompare(b.when); }), untimed: untimed };
+  }
+  function calToday(d) { var t = todayYmd(); return calItems(d).timed.filter(function (x) { return x.when.slice(0, 10) === t; }).length; }
+  function calendarCard(d) {
+    var c = calItems(d), t = todayYmd();
+    var end = new Date(); end.setDate(end.getDate() + 35);
+    var endYmd = end.getFullYear() + "-" + String(end.getMonth() + 1).padStart(2, "0") + "-" + String(end.getDate()).padStart(2, "0");
+    var past = c.timed.filter(function (x) { return x.when.slice(0, 10) < t; });
+    var soon = c.timed.filter(function (x) { return x.when.slice(0, 10) >= t && x.when.slice(0, 10) <= endYmd; });
+    var later = c.timed.filter(function (x) { return x.when.slice(0, 10) > endYmd; }).length;
+    var tmr = new Date(); tmr.setDate(tmr.getDate() + 1);
+    var tmrYmd = tmr.getFullYear() + "-" + String(tmr.getMonth() + 1).padStart(2, "0") + "-" + String(tmr.getDate()).padStart(2, "0");
+    var dayName = function (ymd) { return ymd === t ? "Today" : ymd === tmrYmd ? "Tomorrow" : parseDate(ymd).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }); };
+    var row = function (x, showDay) {
+      var open = x.key ? ' data-person="' + esc(x.key) + '"' : "";
+      return '<li class="cal-row"><span class="cal-time">' + (showDay ? esc(fmtWhen(x.when)) : esc(fmtTime(x.when))) + '</span><span class="pill ' + (x.kind === "Showing" ? "mid" : "pos") + '">' + x.kind + "</span>" +
+        '<span class="cal-what">' + (x.key ? '<button type="button" class="linkbtn"' + open + "><b>" + esc(x.title) + "</b></button>" : "<b>" + esc(x.title) + "</b>") +
+        '<span class="m">' + [x.where, x.who ? "Pro: " + x.who : ""].filter(Boolean).map(esc).join(" · ") + "</span></span></li>";
+    };
+    var h = '<section class="card cal"><h2>Calendar</h2><p class="sub">Showings and repair visits for the next five weeks. Set a showing time on an applicant (<b>Edit details</b>), and a repair time on its row under <b>Homes</b> or on Joe\'s repairs page.</p>';
+    if (past.length) h += '<div class="cal-day late"><h3>Already passed, still open</h3><ul>' + past.map(function (x) { return row(x, true); }).join("") + "</ul></div>";
+    if (!soon.length) h += '<p class="empty">Nothing on the calendar' + (later ? " in the next five weeks (" + later + " later)" : "") + ".</p>";
+    var day = "";
+    soon.forEach(function (x, i) {
+      var ymd = x.when.slice(0, 10);
+      if (ymd !== day) { h += (day ? "</ul></div>" : "") + '<div class="cal-day' + (ymd === t ? " today" : "") + '"><h3>' + esc(dayName(ymd)) + "</h3><ul>"; day = ymd; }
+      h += row(x, false);
+      if (i === soon.length - 1) h += "</ul></div>";
+    });
+    if (soon.length && later) h += '<p class="m">' + later + " more after that.</p>";
+    if (c.untimed.length) h += '<div class="cal-day"><h3>Needs a time</h3><ul>' + c.untimed.map(function (x) {
+      return '<li class="cal-row"><span class="cal-time">—</span><span class="pill ' + (x.kind === "Showing" ? "mid" : "pos") + '">' + x.kind + '</span><span class="cal-what">' +
+        (x.key ? '<button type="button" class="linkbtn" data-person="' + esc(x.key) + '"><b>' + esc(x.title) + "</b></button>" : "<b>" + esc(x.title) + "</b>") +
+        '<span class="m">' + [x.where, x.when ? "Said: " + x.when : x.kind === "Showing" ? "Showing set, no time yet" : "Scheduled, no time yet"].filter(Boolean).map(esc).join(" · ") + "</span></span></li>";
+    }).join("") + "</ul></div>";
+    return h + "</section>";
+  }
+
   function leadsCard(d) {
     var z = d.zillow || {}, all = zillowLeads(d);
     var active = all.filter(function (c) { return c.stage !== "Lost" && c.stage !== "Leased"; });

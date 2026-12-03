@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02e';
+const CODE_VERSION = '2026-12-02f';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -1113,7 +1113,7 @@ function readRentalNotes_(ss) {
     helper: HELPER_STATES.indexOf(String(r[7]).trim()) >= 0 ? String(r[7]).trim() : '',
     trade: TRADES[String(r[8]).trim()] ? String(r[8]).trim() : '',
     pro: String(r[9] || ''),
-    visit: String(r[10] || ''),
+    visit: cellWhen_(r[10]),
     cost: num_(r[11]) || null,
     details: String(r[12] || ''),
   })).filter((n) => n.unitId && n.text);
@@ -2634,7 +2634,7 @@ function rentcastValue_(g, facts) {
 // Tenants stay in "Owner Tenants"; their calls and notes go in the same log under a "tenant:<unit>:<phone>" ID.
 
 const CONTACTS_TAB = 'Owner Contacts';
-const CONTACTS_HEAD = ['ID', 'Name', 'Type', 'Stage', 'Phone', 'Email', 'Property', 'Next follow-up', 'Tags', 'Notes', 'Source', 'Created', 'Updated'];
+const CONTACTS_HEAD = ['ID', 'Name', 'Type', 'Stage', 'Phone', 'Email', 'Property', 'Next follow-up', 'Tags', 'Notes', 'Source', 'Created', 'Updated', 'Showing'];
 // Prospect = someone applying for a rental (shown on the Tenants tab). The rest are deal people (shown on the Deals tab).
 const CONTACT_TYPES = ['Prospect', 'Agent', 'Wholesaler', 'Seller', 'Lender', 'Contractor', 'Vendor', 'Other'];
 const PROSPECT_STAGES = ['New', 'Contacted', 'Showing set', 'Applied', 'Approved', 'Leased', 'Lost'];
@@ -2652,6 +2652,10 @@ function contactsSheet_(ss) {
     sh.getRange('C2:C').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(CONTACT_TYPES, true).build());
     sh.getRange('D2:D').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(PROSPECT_STAGES, true).setAllowInvalid(true).build());
   }
+  if (sh.getMaxColumns() < CONTACTS_HEAD.length || sh.getRange(1, CONTACTS_HEAD.length).getValue() !== 'Showing') { // Showing added Dec 2026
+    ensureCols_(sh, CONTACTS_HEAD.length);
+    sh.getRange(1, CONTACTS_HEAD.length).setValue('Showing');
+  }
   return sh;
 }
 function logSheet_(ss) {
@@ -2662,14 +2666,19 @@ function logSheet_(ss) {
 const plainCell_ = (v) => { const x = String(v == null ? '' : v); return /^[=+\-@]/.test(x) ? "'" + x : x; };
 const ymd_ = (d) => Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
 const cellDate_ = (v) => (v instanceof Date ? ymd_(v) : String(v || '').trim());
+// A date and time for the Rentals calendar, "2026-12-04T16:00". Sheets may turn the text into a date; free text stays as typed.
+const cellWhen_ = (v) => (v instanceof Date ? Utilities.formatDate(v, Session.getScriptTimeZone(), "yyyy-MM-dd'T'HH:mm") : String(v || '').trim());
+const isWhen_ = (v) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(v || ''));
 
 function readContacts_(ss) {
-  const sh = ss.getSheetByName(CONTACTS_TAB);
-  if (!sh || sh.getLastRow() < 2) return [];
+  if (!ss.getSheetByName(CONTACTS_TAB)) return [];
+  const sh = contactsSheet_(ss);
+  if (sh.getLastRow() < 2) return [];
   return sh.getRange(2, 1, sh.getLastRow() - 1, CONTACTS_HEAD.length).getValues().map((r, i) => ({
     row: i + 2, id: String(r[0] || ''), name: String(r[1] || ''), type: String(r[2] || 'Other'), stage: String(r[3] || ''),
     phone: String(r[4] || ''), email: String(r[5] || ''), property: String(r[6] || ''), followUp: cellDate_(r[7]),
     tags: String(r[8] || ''), notes: String(r[9] || ''), source: String(r[10] || ''), created: cellDate_(r[11]), updated: cellDate_(r[12]),
+    showing: cellWhen_(r[13]),
   })).filter((c) => c.id && c.name);
 }
 
@@ -2692,7 +2701,9 @@ function saveContact(c) {
   const name = String(c.name || '').trim().slice(0, 120);
   if (!name) throw new Error('Add a name.');
   const type = CONTACT_TYPES.indexOf(c.type) >= 0 ? c.type : 'Other';
-  const stage = type === 'Prospect' ? (PROSPECT_STAGES.indexOf(c.stage) >= 0 ? c.stage : 'New') : '';
+  const showing = type === 'Prospect' && isWhen_(c.showing) ? String(c.showing) : '';
+  let stage = type === 'Prospect' ? (PROSPECT_STAGES.indexOf(c.stage) >= 0 ? c.stage : 'New') : '';
+  if (showing && (stage === 'New' || stage === 'Contacted')) stage = 'Showing set'; // a time on the calendar means it's set
   const follow = /^\d{4}-\d{2}-\d{2}$/.test(String(c.followUp || '')) ? String(c.followUp) : '';
   const ss = pnl_();
   const sh = contactsSheet_(ss);
@@ -2704,7 +2715,7 @@ function saveContact(c) {
     const id = hit ? hit.id : 'c' + Date.now().toString(36);
     const row = [id, name, type, stage, String(c.phone || '').slice(0, 40), String(c.email || '').slice(0, 120), String(c.property || '').slice(0, 120),
       follow, String(c.tags || '').slice(0, 200), String(c.notes || '').slice(0, 2000), String(c.source || (hit && hit.source) || '').slice(0, 80),
-      hit ? hit.created : today, today].map(plainCell_);
+      hit ? hit.created : today, today, showing].map(plainCell_);
     if (hit) sh.getRange(hit.row, 1, 1, row.length).setValues([row]);
     else sh.appendRow(row);
     if (hit && hit.stage !== stage && stage) logSheet_(ss).appendRow([new Date(), id, name, 'Note', 'Stage: ' + (hit.stage || 'none') + ' → ' + stage, ownerName_(email)].map(plainCell_));

@@ -694,3 +694,21 @@ table.cmp td:first-child, table.cmp th:first-child { position: sticky; left: 0; 
 .findpro-list { display: grid; gap: 8px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); font-size: 13.5px; white-space: normal; min-width: 240px; }
 .findpro-list a { font-weight: 600; margin-left: 6px; }
 .findpro-list > a { margin-left: 0; }
+
+/* Repair row: status and visit time stacked on the right */
+.rn-side { flex: none; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.rn-when { border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; font: 500 12px var(--sans); background: var(--surface); color: var(--ink); max-width: 190px; }
+
+/* Rentals calendar: one block per day */
+.cal-day { margin-top: 16px; }
+.cal-day h3 { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #6b7280); margin: 0 0 6px; }
+.cal-day.today h3 { color: var(--ink); }
+.cal-day.late h3 { color: var(--neg); }
+.cal-day ul { list-style: none; margin: 0; padding: 0; }
+.cal-row { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.cal-row:last-child { border-bottom: 0; }
+.cal-time { flex: none; width: 92px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.cal-what { flex: 1; min-width: 0; }
+.cal-what .m { display: block; }
+.cal .pill { flex: none; }
+@media (max-width: 520px) { .cal-time { width: 64px; } .cal-day.late .cal-time { width: 120px; } }
