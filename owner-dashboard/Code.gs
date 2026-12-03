@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02h';
+const CODE_VERSION = '2026-12-02i';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -2707,7 +2707,8 @@ function saveContact(c) {
   const showing = type === 'Prospect' && isWhen_(c.showing) ? String(c.showing) : '';
   let stage = type === 'Prospect' ? (PROSPECT_STAGES.indexOf(c.stage) >= 0 ? c.stage : 'New') : '';
   if (showing && (stage === 'New' || stage === 'Contacted')) stage = 'Showing set'; // a time on the calendar means it's set
-  const follow = /^\d{4}-\d{2}-\d{2}$/.test(String(c.followUp || '')) ? String(c.followUp) : '';
+  // Stored as text: Sheets reads a bare date in the sheet's time zone, which slipped follow-ups back a day on every save.
+  const follow = /^\d{4}-\d{2}-\d{2}$/.test(String(c.followUp || '')) ? "'" + String(c.followUp) : '';
   const ss = pnl_();
   const sh = contactsSheet_(ss);
   const today = ymd_(new Date());
@@ -2718,7 +2719,7 @@ function saveContact(c) {
     const id = hit ? hit.id : 'c' + Date.now().toString(36);
     const row = [id, name, type, stage, String(c.phone || '').slice(0, 40), String(c.email || '').slice(0, 120), String(c.property || '').slice(0, 120),
       follow, String(c.tags || '').slice(0, 200), String(c.notes || '').slice(0, 2000), String(c.source || (hit && hit.source) || '').slice(0, 80),
-      hit ? hit.created : today, today, showing ? "'" + showing : ''].map(plainCell_); // text, or Sheets reads the time as UTC
+      "'" + (hit ? hit.created : today), "'" + today, showing ? "'" + showing : ''].map(plainCell_); // text, or Sheets reads the time as UTC
     if (hit) sh.getRange(hit.row, 1, 1, row.length).setValues([row]);
     else sh.appendRow(row);
     if (hit && hit.stage !== stage && stage) logSheet_(ss).appendRow([new Date(), id, name, 'Note', 'Stage: ' + (hit.stage || 'none') + ' → ' + stage, ownerName_(email)].map(plainCell_));
@@ -2737,7 +2738,7 @@ function addContactLog(id, name, kind, note, followUp) {
   if (note || kind !== 'Note') logSheet_(ss).appendRow([new Date(), id, String(name || '').slice(0, 120), kind, note, ownerName_(email)].map(plainCell_));
   if (followUp !== undefined && !/^tenant:/.test(id)) {
     const c = readContacts_(ss).find((x) => x.id === id);
-    if (c) contactsSheet_(ss).getRange(c.row, 8, 1, 6).setValues([[/^\d{4}-\d{2}-\d{2}$/.test(String(followUp)) ? followUp : '', c.tags, c.notes, c.source, c.created, ymd_(new Date())].map(plainCell_)]);
+    if (c) contactsSheet_(ss).getRange(c.row, 8, 1, 6).setValues([[/^\d{4}-\d{2}-\d{2}$/.test(String(followUp)) ? "'" + followUp : '', c.tags, c.notes, c.source, "'" + c.created, "'" + ymd_(new Date())].map(plainCell_)]);
   }
   return true;
 }
