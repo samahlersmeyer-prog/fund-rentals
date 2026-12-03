@@ -712,3 +712,18 @@ table.cmp td:first-child, table.cmp th:first-child { position: sticky; left: 0; 
 .cal-what .m { display: block; }
 .cal .pill { flex: none; }
 @media (max-width: 520px) { .cal-time { width: 64px; } .cal-day.late .cal-time { width: 120px; } }
+
+/* Messages: live conversations from the business line */
+.lm-list { list-style: none; margin: 0; padding: 0; }
+.lm-row { border-bottom: 1px solid var(--line); }
+.lm-row:last-child { border-bottom: 0; }
+.lm-head { width: 100%; display: grid; grid-template-columns: minmax(0, 220px) 1fr auto; gap: 12px; align-items: center; padding: 10px 4px; background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.lm-head:hover { background: var(--paper); }
+.lm-row.new .lm-who b { color: var(--ink); }
+.lm-who { min-width: 0; }
+.lm-who .m { display: block; font-size: 12.5px; }
+.lm-prev { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lm-when { color: var(--faint); font-size: 12.5px; white-space: nowrap; }
+.lm-row.open .lm-thread { margin: 4px 0 8px; max-height: 420px; }
+.lm-acts { display: flex; gap: 8px; margin: 0 0 12px; }
+@media (max-width: 640px) { .lm-head { grid-template-columns: 1fr auto; } .lm-prev { grid-column: 1 / -1; grid-row: 2; white-space: normal; } }
