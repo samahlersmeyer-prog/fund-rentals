@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02j';
+const CODE_VERSION = '2026-12-02k';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -788,39 +788,43 @@ function getDashboardData() {
     throw new Error('Couldn\'t open the P&L sheet. Check PNL_SHEET_ID in the Apps Script. (Google said: ' + (e && e.message ? e.message : e) + ')');
   }
 
-  const portfolio = readListings_(ss);
-  const tenants = readTenants_(ss, portfolio.units || []);
+  // How long each part takes, in ms (returned as `timing`, shown nowhere; for finding what makes the page slow).
+  const timing = {};
+  const T = (k, f) => { const t = Date.now(); try { return f(); } finally { timing[k] = Date.now() - t; } };
+  const portfolio = T('portfolio', () => readListings_(ss));
+  const tenants = T('tenants', () => readTenants_(ss, portfolio.units || []));
   return {
     user: email,
     team: { me: CONFIG.OWNER_NAMES[email] || email.split('@')[0], names: CONFIG.OWNERS.map((x) => CONFIG.OWNER_NAMES[x] || x.split('@')[0]) },
     generatedAt: new Date().toISOString(),
-    sheet: { name: ss.getName(), url: ss.getUrl() },
-    records: { url: dealsBook_(TENANT_TAB).getUrl() },
-    summary: readMonthlySummaries_(ss),
-    byProperty: readOpsIncome_(ss),
-    loansByProperty: readOpsBlock_(ss, /^operating loan payments$/i),
+    sheet: T('sheet', () => ({ name: ss.getName(), url: ss.getUrl() })),
+    records: T('records', () => ({ url: dealsBook_(TENANT_TAB).getUrl() })),
+    summary: T('summary', () => readMonthlySummaries_(ss)),
+    byProperty: T('byProperty', () => readOpsIncome_(ss)),
+    loansByProperty: T('loansByProperty', () => readOpsBlock_(ss, /^operating loan payments$/i)),
     portfolio: portfolio,
     tenants: tenants,
-    rent: rentData_(ss, portfolio.units || [], tenants),
-    rentalNotes: readRentalNotes_(ss),
+    rent: T('rent', () => rentData_(ss, portfolio.units || [], tenants)),
+    rentalNotes: T('rentalNotes', () => readRentalNotes_(ss)),
     repairHelp: helperInfo_(),
-    tenantInbox: readTenantInbox_(ss),
-    contacts: readContacts_(ss),
-    contactLog: readContactLog_(ss),
-    zillow: zillowStatus_(),
+    tenantInbox: T('tenantInbox', () => readTenantInbox_(ss)),
+    contacts: T('contacts', () => readContacts_(ss)),
+    contactLog: T('contactLog', () => readContactLog_(ss)),
+    zillow: T('zillow', () => zillowStatus_()),
     crm: { types: CONTACT_TYPES, stages: PROSPECT_STAGES, kinds: LOG_KINDS },
     leaseWindowDays: CONFIG.LEASE_WINDOW_DAYS,
-    allocate: readToAllocate_(ss),
-    todos: readTodos_(ss),
-    balances: readBalances_(ss),
-    properties: readPropertySummary_(ss),
-    projects: readProjects_(ss),
-    deals: dealsData_(),
-    comps: compsData_(),
-    utilities: utilData_(ss),
-    holdings: readHoldings_(ss),
-    balanceSheet: readBalanceSheet_(ss),
+    allocate: T('allocate', () => readToAllocate_(ss)),
+    todos: T('todos', () => readTodos_(ss)),
+    balances: T('balances', () => readBalances_(ss)),
+    properties: T('properties', () => readPropertySummary_(ss)),
+    projects: T('projects', () => readProjects_(ss)),
+    deals: T('deals', () => dealsData_()),
+    comps: T('comps', () => compsData_()),
+    utilities: T('utilities', () => utilData_(ss)),
+    holdings: T('holdings', () => readHoldings_(ss)),
+    balanceSheet: T('balanceSheet', () => readBalanceSheet_(ss)),
     codeVersion: CODE_VERSION,
+    timing: timing,
   };
 }
 
