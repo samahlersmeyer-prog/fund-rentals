@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02i';
+const CODE_VERSION = '2026-12-02j';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -666,7 +666,7 @@ function pnlHistory_() {
   if (hit) return JSON.parse(hit);
   const years = CONFIG.PNL_PAST.concat([CONFIG.PNL_SHEET_ID]).map((id) => {
     try {
-      const ss = SpreadsheetApp.openById(id), year = Number((/\b(20\d\d)\b/.exec(ss.getName()) || [])[1]) || null;
+      const ss = openBook_(id), year = Number((/\b(20\d\d)\b/.exec(ss.getName()) || [])[1]) || null;
       const y = pnlYear_(pnlBlocks_(ss.getSheets()), year);
       return y && Object.assign(y, { url: ss.getUrl() });
     } catch (e) { return null; }
@@ -1741,14 +1741,20 @@ function dealsData_() {
  * from the P&L so nothing moves when a new year's P&L starts. The first time a tab is asked for there, it's
  * copied over from the P&L (the old one is renamed "… (moved)" so it isn't edited by mistake).
  */
+// Opening a spreadsheet is slow (a few hundred ms) and one dashboard load reads ~20 tabs, so each book is opened
+// once per request and reused. Apps Script starts every request fresh, so this never serves stale data.
+const BOOKS_ = {};
+function openBook_(id) { return BOOKS_[id] || (BOOKS_[id] = SpreadsheetApp.openById(id)); }
+const CHECKED_ = {}; // record tabs already looked for in the records book this request
 function dealsBook_(tab) {
   const id = CONFIG.DEALS_SHEET_ID || CONFIG.PNL_SHEET_ID;
-  const ss = SpreadsheetApp.openById(id);
+  const ss = openBook_(id);
+  if (CHECKED_[tab]) return ss;
   if (id !== CONFIG.PNL_SHEET_ID && !ss.getSheetByName(tab)) {
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
-      const pnl = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+      const pnl = openBook_(CONFIG.PNL_SHEET_ID);
       const old = pnl.getSheetByName(tab);
       if (old && !ss.getSheetByName(tab)) {
         const copy = old.copyTo(ss);
@@ -1760,6 +1766,7 @@ function dealsBook_(tab) {
       }
     } finally { lock.releaseLock(); }
   }
+  CHECKED_[tab] = true;
   return ss;
 }
 
@@ -1774,7 +1781,7 @@ const RECORD_TABS = [TODO_TAB, BALANCE_TAB, TENANT_TAB, RENTAL_NOTES_TAB, OWNER_
 
 /** The P&L, except that the record tabs above are read and written in the all-years sheet. */
 function pnl_() {
-  const base = SpreadsheetApp.openById(CONFIG.PNL_SHEET_ID);
+  const base = openBook_(CONFIG.PNL_SHEET_ID);
   const rec = (n) => RECORD_TABS.indexOf(n) >= 0;
   return {
     getSheetByName: (n) => (rec(n) ? dealsBook_(n).getSheetByName(n) : base.getSheetByName(n)),
@@ -2655,10 +2662,11 @@ function contactsSheet_(ss) {
     sh.getRange('C2:C').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(CONTACT_TYPES, true).build());
     sh.getRange('D2:D').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(PROSPECT_STAGES, true).setAllowInvalid(true).build());
   }
-  if (sh.getMaxColumns() < CONTACTS_HEAD.length || sh.getRange(1, CONTACTS_HEAD.length).getValue() !== 'Showing') { // Showing added Dec 2026
+  if (!CHECKED_.contactsHead && (sh.getMaxColumns() < CONTACTS_HEAD.length || sh.getRange(1, CONTACTS_HEAD.length).getValue() !== 'Showing')) { // Showing added Dec 2026
     ensureCols_(sh, CONTACTS_HEAD.length);
     sh.getRange(1, CONTACTS_HEAD.length).setValue('Showing');
   }
+  CHECKED_.contactsHead = true;
   return sh;
 }
 function logSheet_(ss) {
@@ -3795,7 +3803,7 @@ function getHealth() {
       (scan ? '; last scan ' + Utilities.formatDate(new Date(scan.at), tz, 'MMM d') + ' (' + scan.fit + ' fit)' : '') + '. Not called here, to save lookups.'];
   });
   check('On-market listings (Monday Redfin pull)', () => {
-    const sh = SpreadsheetApp.openById(CONFIG.DEALS_SHEET_ID).getSheetByName(MARKET_TAB);
+    const sh = openBook_(CONFIG.DEALS_SHEET_ID).getSheetByName(MARKET_TAB);
     if (!sh || sh.getLastRow() < 2) return ['warn', 'No listings saved yet'];
     const v = sh.getRange(1, 1, sh.getLastRow(), MARKET_HEAD.length).getValues();
     const c = v[0].indexOf('Last seen');
