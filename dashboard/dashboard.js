@@ -305,7 +305,7 @@
     html += '<div class="sub-view" data-view="cal"' + (rentalsSub === "cal" ? "" : " hidden") + ">" + calendarCard(d) + "</div>";
     html += '<div class="sub-view" data-view="leads"' + (rentalsSub === "leads" ? "" : " hidden") + ">" + leadsCard(d) + "</div>";
     html += '<div class="sub-view" data-view="rent"' + (rentalsSub === "rent" ? "" : " hidden") + ">" + rentCard(d, false) + "</div>";
-    html += '<div class="sub-view" data-view="msgs"' + (rentalsSub === "msgs" ? "" : " hidden") + ">" + inboxCard(d) + tenantHubCard(d);
+    html += '<div class="sub-view" data-view="msgs"' + (rentalsSub === "msgs" ? "" : " hidden") + ">" + '<section class="card ib" id="liveMsgs"></section>' + inboxCard(d) + tenantHubCard(d);
     html += '<details class="card auto-box" id="autoBox"' + (autoOpen ? " open" : "") + '><summary><h2>Automatic texts</h2><span class="m">Rent reminders, renewal texts and auto-replies on the tenant line</span></summary><div id="textsBox">' + textsHtml() + "</div></details></div>";
     html += '<div class="sub-view" data-view="homes"' + (rentalsSub === "homes" ? "" : " hidden") + ">" + rentalsCard(d, units, today);
     html += '<details class="card lv-fold"><summary><h2>Leases &amp; vacancies</h2><span class="m">' + ending.length + " ending in " + (d.leaseWindowDays || 120) + " days · " + m2m.length + " month-to-month · " + (open.length ? open.length + " open" : "nothing open") + '</span></summary><div class="grid2 even"><div>';
@@ -388,6 +388,7 @@
     var dealsOpen = [].map.call(document.querySelectorAll("details.deal[open]"), function (x) { return x.getAttribute("data-deal"); });
     if (openDeal) { dealsOpen.push(openDeal); openDeal = ""; }
     $("app").innerHTML = html;
+    if (window.FundLive) window.FundLive.data(d); // Messages: live conversations from the business line
     wasOpen.forEach(function (id) { var x = document.querySelector('details.rent[data-unit="' + id + '"]'); if (x) x.open = true; });
     dealsOpen.forEach(function (id) { var x = document.querySelector('details.deal[data-deal="' + id + '"]'); if (x) x.open = true; });
     applyRentFilter();
@@ -3280,7 +3281,7 @@
     var showAll = TEXTS.inboxAll;
     var list = showAll ? all.slice(0, 60) : waiting;
     var people = tenantPeople(d).concat(contactPeople(d));
-    var h = '<section class="card ib"><div class="th-head"><div><h2>Inbox</h2><p class="sub">Texts, calls and voicemails to (260) 254-8558 from tenants, applicants and contractors (Joe\'s listing traffic stays in the Braun hub). Tap <b>Reply</b> for the whole conversation and answer from the business line.</p></div>' +
+    var h = '<section class="card ib"><div class="th-head"><div><h2>To handle</h2><p class="sub">Each new text, call or voicemail from a tenant, applicant or contractor, until you mark it <b>Handled</b> or turn it into a repair.</p></div>' +
       '<div class="seg" role="group" aria-label="Show"><button type="button" data-ib-all="0" aria-pressed="' + !showAll + '">Waiting ' + waiting.length + '</button><button type="button" data-ib-all="1" aria-pressed="' + !!showAll + '">All</button></div></div>';
     if (!list.length) return h + '<p class="empty">' + (showAll ? "No tenant messages yet." : "You're caught up. Nobody is waiting on an answer.") + "</p></section>";
     return h + '<ul class="tx-list">' + list.map(function (m) {
