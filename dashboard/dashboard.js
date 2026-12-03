@@ -2501,7 +2501,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-02g"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-02h"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -2931,7 +2931,7 @@
     var p = findPerson(key); if (!p) return;
     PEOPLE.key = key;
     var x = dlg(); x.innerHTML = personHtml(p); if (!x.open) x.showModal();
-    if (p.kind === "tenant" && p.phone) loadThread(p);
+    if (p.phone) loadThread(p);
   }
   function refreshPerson() {
     var x = $("personDlg"); if (!x || !x.open || !PEOPLE.key) return;
@@ -2984,6 +2984,9 @@
       var facts2 = [p.phone ? prettyPhone(p.phone) : "", p.email, p.tags, p.source ? "From " + p.source : ""].filter(Boolean);
       if (facts2.length) h += '<p class="pd-facts">' + facts2.map(esc).join(" · ") + "</p>";
       if (p.notes) h += '<p class="pd-notes">' + esc(p.notes) + "</p>";
+      if (p.phone) h += '<div class="h3">Conversation on (260) 254-8558</div><div class="pd-thread" id="pdThread"><p class="m">Loading…</p></div>' +
+        '<p class="m pd-note"><a href="https://braun-hub.web.app/#/inbox/' + encodeURIComponent("+1" + digits(p.phone).slice(-10)) + '" target="_blank" rel="noopener">Reply in the Braun hub</a> (texting applicants from here comes with the carrier approval).</p>';
+      else h += '<p class="m pd-note">Add their phone under <b>Edit details</b> to see your texts with them on (260) 254-8558.</p>';
       h += '<div class="h3">Log</div>' + logForm(p, true) + logHtml(p.id);
       h += '<p style="margin-top:16px"><button type="button" class="linkbtn" data-pd-edit="' + esc(p.key) + '">Edit details</button></p>';
     }
@@ -3021,7 +3024,7 @@
         var out = m.dir === "out";
         var label = m.dir === "voicemail" ? "Voicemail" : m.dir === "call" ? "Call" : m.dir === "summary" ? "Message taken" : "";
         return '<div class="bub ' + (out ? "out" : "in") + (label ? " sys" : "") + '">' + (label ? "<b>" + label + ":</b> " : "") + esc(m.text) +
-          '<span class="m">' + esc([out ? senderName(m.by) : firstName(p.name), whenTxt(m.at)].filter(Boolean).join(" · ")) + "</span></div>";
+          '<span class="m">' + esc([out ? senderName(m.by) : m.from || firstName(p.name), m.group, whenTxt(m.at)].filter(Boolean).join(" · ")) + "</span></div>";
       }).join("") : '<p class="m">No texts or calls yet.</p>';
       b.scrollTop = b.scrollHeight;
     }).withFailureHandler(function (err) {
@@ -3276,7 +3279,7 @@
     var waiting = all.filter(function (m) { return m.status !== "Handled"; });
     var showAll = TEXTS.inboxAll;
     var list = showAll ? all.slice(0, 60) : waiting;
-    var people = tenantPeople(d);
+    var people = tenantPeople(d).concat(contactPeople(d));
     var h = '<section class="card ib"><div class="th-head"><div><h2>Inbox</h2><p class="sub">Texts, calls and voicemails to (260) 254-8558 from tenants, applicants and contractors (Joe\'s listing traffic stays in the Braun hub). Tap <b>Reply</b> for the whole conversation and answer from the business line.</p></div>' +
       '<div class="seg" role="group" aria-label="Show"><button type="button" data-ib-all="0" aria-pressed="' + !showAll + '">Waiting ' + waiting.length + '</button><button type="button" data-ib-all="1" aria-pressed="' + !!showAll + '">All</button></div></div>';
     if (!list.length) return h + '<p class="empty">' + (showAll ? "No tenant messages yet." : "You're caught up. Nobody is waiting on an answer.") + "</p></section>";
