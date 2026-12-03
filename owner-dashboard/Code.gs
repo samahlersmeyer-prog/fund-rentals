@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02f';
+const CODE_VERSION = '2026-12-02g';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -2715,7 +2715,7 @@ function saveContact(c) {
     const id = hit ? hit.id : 'c' + Date.now().toString(36);
     const row = [id, name, type, stage, String(c.phone || '').slice(0, 40), String(c.email || '').slice(0, 120), String(c.property || '').slice(0, 120),
       follow, String(c.tags || '').slice(0, 200), String(c.notes || '').slice(0, 2000), String(c.source || (hit && hit.source) || '').slice(0, 80),
-      hit ? hit.created : today, today, showing].map(plainCell_);
+      hit ? hit.created : today, today, showing ? "'" + showing : ''].map(plainCell_); // text, or Sheets reads the time as UTC
     if (hit) sh.getRange(hit.row, 1, 1, row.length).setValues([row]);
     else sh.appendRow(row);
     if (hit && hit.stage !== stage && stage) logSheet_(ss).appendRow([new Date(), id, name, 'Note', 'Stage: ' + (hit.stage || 'none') + ' → ' + stage, ownerName_(email)].map(plainCell_));
