@@ -1182,7 +1182,7 @@
     }
     if (!any) { msg.textContent = "Nothing to save."; btn.disabled = true; if (after) after(); return; }
     btn.disabled = true; btn.textContent = "Saving…"; msg.textContent = "";
-    FundAPI.run.withSuccessHandler(function () { if (after) after(); load(); }).withFailureHandler(function (err) {
+    FundAPI.run.withSuccessHandler(function () { if (after) after(); pulseAfter('details.deal[data-deal="' + CSS.escape(String(id)) + '"]'); load(); }).withFailureHandler(function (err) {
       btn.disabled = false; btn.textContent = "Save"; msg.textContent = "Couldn't save: " + errText(err);
     }).updateDeal(id, changes);
   }
@@ -1438,6 +1438,7 @@
     var cb = e.target.closest && e.target.closest(".todo input[type=checkbox]");
     if (!cb) return;
     cb.disabled = true;
+    pulseAfter('.todo:has(input[data-row="' + (+cb.getAttribute("data-row")) + '"])');
     FundAPI.run.withSuccessHandler(load).withFailureHandler(function (err) { cb.disabled = false; cb.checked = !cb.checked; alertBox(err); }).setTodoDone(+cb.getAttribute("data-row"), cb.checked);
   });
   document.addEventListener("submit", function (e) {
@@ -1469,7 +1470,7 @@
   }
 
   var REFRESH_IC = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>';
-  document.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("[data-refresh]")) { var b = e.target.closest("[data-refresh]"); b.classList.add("spin"); load(true); } });
+  document.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("[data-refresh]")) { var b = e.target.closest("[data-refresh]"); b.classList.add("spin"); pulseAfter("[data-refresh]"); load(true); } });
   function kpi(label, value, hint) { return '<div class="kpi"><div class="l">' + label + '</div><div class="v">' + value + '</div><div class="h">' + hint + "</div></div>"; }
 
   function chart(inc, out, prof, last) {
@@ -3401,6 +3402,7 @@
     FundAPI.run.withSuccessHandler(function (d) {
       setStale("");
       try { paint(d); } catch (e) { return fail(e); }
+      firePulse();
       try { localStorage.setItem(CACHE, JSON.stringify(d)); } catch (e) {}
     }).withFailureHandler(function (e) {
       if (stale && !(e && e.auth)) return setStale("Can't reach the server. Showing your last saved numbers.", true);
@@ -3411,5 +3413,54 @@
   document.addEventListener("toggle", function (e) {
     if (e.target && e.target.id === "autoBox") { autoOpen = e.target.open; if (autoOpen && window.FundTexts) window.FundTexts.open(); }
   }, true);
+  // Pulse to confirm: every save repaints the page, so the thing just saved gets a brass pulse once the fresh numbers land.
+  var pulseNext = "";
+  function pulseAfter(sel) { pulseNext = sel; }
+  function firePulse() {
+    var el = pulseNext && document.querySelector(pulseNext); pulseNext = "";
+    if (!el) return;
+    el.classList.add("pulse");
+    el.addEventListener("animationend", function () { el.classList.remove("pulse"); }, { once: true });
+  }
+
+  // Cards grow open (and shrink closed) in place instead of snapping, so you keep your place in the list.
+  var GROW = ".rent, .deal, .lead-card, details.lv-fold, details.paid-fold, details.auto-box";
+  var still = function () { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; };
+  document.addEventListener("click", function (e) {
+    var s = e.target.closest && e.target.closest("summary"), d = s && s.parentNode;
+    if (!d || !d.matches(GROW) || s !== d.querySelector(":scope > summary") || d.getAnimations().length || still()) return;
+    if (e.target.closest("a, button, input, select, textarea, label") && e.target !== s) return;
+    e.preventDefault();
+    var closing = d.open, shut = s.offsetHeight + (d.offsetHeight - d.clientHeight), from = d.offsetHeight;
+    d.open = true;
+    var to = closing ? shut : d.offsetHeight;
+    var a = d.animate([{ height: from + "px", overflow: "clip" }, { height: to + "px", overflow: "clip" }], { duration: 260, easing: "cubic-bezier(.2,.7,.2,1)" });
+    if (closing) a.onfinish = function () { d.open = false; };
+  });
+
+  // Phone pop-ups are bottom sheets: pull the top down to close; pulling up stretches a little and springs back.
+  var sheet = null;
+  document.addEventListener("touchstart", function (e) {
+    var d = e.target.closest && e.target.closest("dialog.pdlg[open]");
+    if (!d || window.innerWidth > 640 || d.scrollTop > 0 || e.target.closest("input, textarea, select")) return;
+    if (e.touches[0].clientY - d.getBoundingClientRect().top > 72) return; // only the top of the sheet is a handle
+    sheet = { d: d, y: e.touches[0].clientY, dy: 0 };
+    d.style.transition = "none";
+  }, { passive: true });
+  document.addEventListener("touchmove", function (e) {
+    if (!sheet) return;
+    var dy = e.touches[0].clientY - sheet.y;
+    sheet.dy = dy > 0 ? dy : -(0.55 * -dy * 120) / (120 + 0.55 * -dy); // rubber band: the further up, the less it gives
+    sheet.d.style.transform = "translateY(" + sheet.dy + "px)";
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener("touchend", function () {
+    if (!sheet) return;
+    var d = sheet.d, gone = sheet.dy > 110; sheet = null;
+    d.style.transition = "transform .28s cubic-bezier(.2,.7,.2,1)";
+    d.style.transform = gone ? "translateY(100%)" : "";
+    setTimeout(function () { d.style.transition = ""; if (gone) { d.close(); d.style.transform = ""; } }, 280);
+  });
+
   window.FundDash = { load: load };
 })();
