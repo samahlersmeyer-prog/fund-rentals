@@ -292,9 +292,9 @@
     }
     if (t.venmo) {
       var h = String(t.venmo).replace(/^@/, "");
-      extra += '<div class="opt"><h3>Venmo</h3><p>Pay our business profile from the Venmo app.</p>' +
+      extra += '<div class="opt"><h3>Venmo</h3><p>Pay from the Venmo app.</p>' +
         '<div class="handle"><span>@' + esc(h) + '</span>' + copyBtn("@" + h) + '</div>' +
-        '<p class="memo grow">Send as a payment to a business, not to a friend.</p>' +
+        '<p class="memo grow">' + (t.venmoName ? 'Shows up as <b>' + esc(t.venmoName) + '</b>. Check the name before you send.' : 'Send as a payment to a business, not to a friend.') + '</p>' +
         '<a class="btn secondary" href="https://venmo.com/u/' + encodeURIComponent(h) + '" target="_blank" rel="noopener">Open Venmo</a></div>';
     }
     if (extra) {
