@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-02l';
+const CODE_VERSION = '2026-12-05a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -1297,8 +1297,8 @@ function updateRepair(row, f) {
 }
 
 /**
- * The tenant page's repair form (no sign-in). The phone has to be one on a lease in Owner Tenants; the reply never
- * says which home it matched, so the form can't be used to look up where someone lives.
+ * The tenant page's repair form (no sign-in). The phone has to be one on a lease in Owner Tenants. The reply is the same
+ * whether or not it matched, so the form can't be used to check whether a number rents from The Fund.
  */
 function repairRequest_(b) {
   if (b.website) return { matched: true }; // the hidden field only bots fill in
@@ -1314,7 +1314,7 @@ function repairRequest_(b) {
 
   const ss = pnl_();
   const t = readTenants_(ss, readListings_(ss).units || []).find((x) => phoneKey_(x.phone) === key);
-  if (!t) return { matched: false };
+  if (!t) return { matched: true }; // same answer as a real tenant: no lookup of who rents from us
   const trade = TRADES[b.trade] ? b.trade : 'Other';
   const details = [b.enter === 'yes' ? 'OK to enter if not home' : b.enter === 'no' ? 'Call before coming in' : '',
     b.times ? 'Best times: ' + String(b.times).trim().slice(0, 200) : '', 'Phone: ' + String(b.phone).trim().slice(0, 30)].filter(Boolean).join(' · ');

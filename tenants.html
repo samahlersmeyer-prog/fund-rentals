@@ -322,9 +322,8 @@
         enter: form.enter.value, urgent: form.urgent.checked, website: form.website.value }),
     }).then(function (r) { return r.json(); }).then(function (res) {
       if (!res.ok) throw new Error(res.error);
-      if (!res.result.matched) return say("We couldn't find that number on a lease. Please text (260) 254-8558 and tell us which home you're in.");
       form.reset();
-      say("Got it. Your request is in, and we'll reach out to set up a time.", true);
+      say("Got it. We'll reach out to set up a time. Not heard from us within a day? Text (260) 254-8558.", true);
     }).catch(function (err) {
       say((err && err.message) || "That didn't go through. Please text (260) 254-8558.");
     }).then(function () { btn.disabled = false; btn.textContent = "Send repair request"; });

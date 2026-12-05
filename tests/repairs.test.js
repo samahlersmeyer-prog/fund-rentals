@@ -88,8 +88,10 @@ assert.strictEqual(notes.rows[1][3], 'Done');
 T.setEmail('someone@gmail.com');
 assert.throws(() => T.getRepairs(), /Not authorized/);
 
-// Tenant form: unknown phone isn't filed and says nothing about any home; a lease phone goes to Joe first.
-same(T.repairRequest_({ phone: '260-555-9999', text: 'Door sticks' }), { matched: false });
+// Tenant form: unknown phone isn't filed and gets the same answer as a tenant (no lookup of who rents); a lease phone goes to Joe first.
+const beforeUnknown = notes.rows.length;
+same(T.repairRequest_({ phone: '260-555-9999', text: 'Door sticks' }), { matched: true });
+assert.strictEqual(notes.rows.length, beforeUnknown, 'unknown phone not filed');
 assert.throws(() => T.repairRequest_({ phone: '555', text: 'Door sticks' }), /area code/);
 const before = notes.rows.length;
 same(T.repairRequest_({ phone: '2605550101', trade: 'Plumbing', text: '=Toilet runs', enter: 'yes', times: 'after 4' }), { matched: true });
