@@ -13,3 +13,13 @@ This repo ships skills in `.claude/skills/` (brainstorming executing-plans hallm
 - **Finance math** (returns, pay-down order, reserves) lives in `dashboard/finance.js`; run `node tests/finance.test.js` after changing it.
 - **Never send real texts while testing.** Tenant texting stays off until the A2P registration is approved and Sam and Jack both see a test text; the server refuses every send unless the `TEXTS_ON` script property is `yes`.
 - **Record tabs** (tenants, rent, to-dos, notes, contacts, bills, text log, homes, projects) live in the all-years sheet via `pnl_()` / `RECORD_TABS` in `Code.gs`, not the yearly P&L.
+
+## Writing for people (STE-lite)
+Any words a person reads (screen labels, help text, empty states, error messages, texts and emails the app sends, the owner's guide) follow Simplified Technical English (ASD-STE100), softened:
+- Instructions: 20 words or fewer, one action per sentence, start with the verb ("Tap **Save**.").
+- Active voice. Condition first ("If the card fails, try again.").
+- One name per thing. Use the exact label on the button; never a synonym.
+- Plain verbs (use, start, get, check). No tech words (sync, deploy, API, token, Firestore) in anything a customer sees.
+- Errors say what happened and what to do next ("We couldn't save that. Check your signal and tap **Try again**.").
+- Warnings go before the step, labeled **Important:**.
+- Cut filler: simply, just, please note, basically. A friendly tone is fine; clear beats strict.
