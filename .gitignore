@@ -4,3 +4,6 @@
 !/og-image.png
 /*.jpg
 /*.jpeg
+.claude/worktrees/
+.claude/settings.local.json
+.match/
