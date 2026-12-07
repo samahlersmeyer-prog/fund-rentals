@@ -40,7 +40,7 @@
     sale: /gain|sale/i, upfront: /up ?front|purchase|acquisition/i, rehab: /material|labor/i,
   };
   var SOURCES = { blocks: "the P&L", holdings: "Owner Properties", balanceSheet: "Owner Balance Sheet", cash: "Owner Balances", projects: "Owner Projects",
-    tenants: "Owner Tenants", ownerLoans: "Owner Loans", items: "Owner Tax Items" };
+    tenants: "Owner Tenants", ownerLoans: "Owner Loans", items: "Owner Tax Items", pnlNotes: "the P&L's cell notes" };
 
   function build(d) {
     var y = +d.year, out = { year: y, missing: [], partners: PARTNERS };
@@ -61,7 +61,8 @@
 
     // Flips: any home in Owner Projects. Kept out of the rental (8825) totals; Derrick decides how they're taxed.
     var projects = arr(d.projects);
-    var flipOf = function (name) { return projects.filter(function (p) { return same(p.name, name); })[0] || null; };
+    // A project named as a rental ("1213 Oakdale (rental sale)") is a rental being sold, not a flip.
+    var flipOf = function (name) { return projects.filter(function (p) { return same(p.name, name) && !/rental/i.test(p.name); })[0] || null; };
 
     // ---- each home's year, by P&L section ----
     var homes = {}, order = [];
@@ -115,7 +116,7 @@
     var inc = MONTHS.map(function (_, i) { return sumOf(all, function (h) { return h.months[i]; }); });
     out.monthsIn = 0; inc.forEach(function (v, i) { if (v) out.monthsIn = i + 1; });
     out.through = out.monthsIn ? (out.monthsIn < 12 ? "Jan–" + MONTHS[out.monthsIn - 1] + " entered" : "Full year") : "No rent entered";
-    if (d.pnl && out.monthsIn < 12) need("The P&L has rent through " + (out.monthsIn ? MONTHS[out.monthsIn - 1] : "no month yet") + ". Enter " + (out.monthsIn ? MONTHS[out.monthsIn] + "–Dec" : "the year") + " before sending.", "Ops tab", { sheet: "Ops" });
+    if (d.pnl && out.monthsIn < 12) need("The P&L has rent through " + (out.monthsIn ? MONTHS[out.monthsIn - 1] : "no month yet") + ". Enter " + (out.monthsIn ? MONTHS[out.monthsIn] + (out.monthsIn < 11 ? "–Dec" : "") : "the year") + " before sending.", "Ops tab", { sheet: "Ops" });
     if (d.allocate && +d.allocate > 0) need(d.allocate + " amount" + (d.allocate > 1 ? "s are" : " is") + " still marked TO ALLOCATE (not split to a home yet).", "Money → To-dos", { fix: "money" });
     ties.forEach(function (t) { check(t.text + ".", "P&L", { sheet: t.tab }); });
     var gb = homes.gb;
@@ -126,7 +127,11 @@
     projects.forEach(function (p) {
       if (!inYear(p.close, y)) return;
       if (!p.done) { check(p.name + ": target close " + p.close + " but not marked Done. Did it close? Check Done once it funds.", "Owner Projects", { fix: "done", name: p.name, sheet: "Owner Projects" }); return; }
-      out.sales.push({ name: p.name, date: p.close, price: p.price, costs: (p.agent || 0) + (p.concessions || 0) + (p.other || 0), payoff: p.payoff });
+      // costList: every closing-cost column by name (older servers send only the three fixed ones).
+      var list = arr(p.costs).length ? arr(p.costs) : [["Buyer agent fee", p.agent], ["Seller concessions", p.concessions], ["Other closing costs", p.other]].filter(function (c) { return c[1]; }).map(function (c) { return { label: c[0], amount: c[1] }; });
+      var costs = r2(total(list.map(function (c) { return c.amount; })));
+      out.sales.push({ name: p.name, date: p.close, price: p.price, costs: costs, costList: list, payoff: p.payoff, net: r2((p.price || 0) - costs - (p.payoff || 0)),
+        rental: /rental/i.test(p.name) || (!/flip/i.test(p.name) && arr(d.holdings).some(function (h) { return same(h.name, p.name); })) });
     });
     var sold = function (name) { return out.sales.some(function (s) { return same(s.name, name); }); };
     out.sales.forEach(function (s) { if (!doc(s.name, /sale|sold|sell/i)) need("Closing statement for the " + s.name + " sale (" + s.date + ").", "Add a Document with \"sale\" in it", { add: "Document", item: s.name + " sale closing statement" }); });
@@ -155,6 +160,7 @@
       if (up || out.purchases.some(function (p) { return same(p.name, h.name); })) bought(h.name, "", null, up, h.firstRent >= 0 ? MONTHS[h.firstRent] : "");
     });
     out.purchases.forEach(function (p) {
+      p.hold = holdings.filter(function (h) { return same(h.name, p.name); })[0] || null;
       if (!doc(p.name, /purchase|bought|buy/i)) need(p.name + " was bought in " + y + ": the purchase closing statement (price, loan, closing costs) and how the cash at closing was paid for" + (p.firstRent ? "; rent starts " + p.firstRent : "") + ".", "Add a Document with \"purchase\" in it", { add: "Document", item: p.name + " purchase closing statement" });
     });
 
@@ -217,6 +223,7 @@
 
     // ---- partner money, debt forgiven, 1099s, owner-paid costs ----
     out.items = items;
+    out.pnlNotes = arr(d.pnlNotes);
     if (!itemsOf("Contribution").length && !itemsOf("Distribution").length && !noted(/contribut|distribut|put (money )?in|took (money )?out/i))
       check("Did Sam or Jack put money into the Fund or take any out in " + y + ", apart from Sam's loans? Add Contribution or Distribution items, or a Note for Derrick saying none.", "Added by hand", { add: "Note for Derrick", item: "No contributions or distributions in " + y });
     if (!itemsOf("Debt forgiven").length && !noted(/forgiv|cancel/i)) check("Did any lender forgive or cut what the Fund owed in " + y + "? Add a Debt forgiven item (Derrick reports it), or a Note saying none.", "Added by hand", { add: "Debt forgiven", item: "" });
@@ -287,26 +294,85 @@
     return { rows: rows, heads: heads };
   }
 
+  /**
+   * "Context for Derrick": the story behind the numbers, from what the page already loaded. Plain text lines, so the
+   * same thing goes in the email and the copy box. Each group says what's known and names what isn't.
+   */
+  function context(P) {
+    var L = [], y = P.year, m2 = function (n) { return "$" + (+n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+    var docFor = function (name, re) { return P.items.filter(function (i) { return i.kind === "Document" && same(i.item, name) && re.test(i.item + " " + i.note); })[0]; };
+    var cite = function (d) { return d ? d.item + (d.link ? " (" + d.link + ")" : "") : "not added yet"; };
+    P.purchases.forEach(function (p) {
+      var h = p.hold || {}, notes = String(h.notes || "");
+      // The loan at closing: "loan $97,500" in Notes, else the balance if it's dated the day it was bought.
+      var lm = /loan[^$.]{0,30}\$([\d,]+(?:\.\d+)?)/i.exec(notes), loan = lm ? +lm[1].replace(/,/g, "") : h.balance != null && h.balanceAsOf === h.acquired ? h.balance : null;
+      var fund = notes.replace(/\.\s+(?=[A-Z])/g, ".\u0001").split("\u0001").filter(function (x) { return /paid from|funded|line of credit|that line|transferred|wired|borrowed/i.test(x); });
+      var placed = P.items.filter(function (i) { return i.kind === "Placed in service" && same(i.item, p.name); })[0];
+      L.push("", "Purchase: " + p.name + (p.date ? ", closed " + p.date : ""));
+      L.push("- Price: " + (p.cost ? m2(p.cost) : "not on Owner Properties"));
+      L.push("- Loan: " + (loan != null ? m2(loan) + (h.lender ? " (" + h.lender + ")" : "") : "not recorded; see the closing statement"));
+      L.push("- Cash in: " + (h.cashIn != null ? m2(h.cashIn) : p.upfront ? m2(p.upfront) + " (Cap tab, up-front capital)" : "not recorded"));
+      L.push("- How the cash was funded: " + (fund.length ? fund.join(" ") : "not written down yet (Owner Properties, Notes)"));
+      L.push("- Placed in service: " + (placed ? (placed.date ? MONTHS[+placed.date.slice(5, 7) - 1] + " " + placed.date.slice(0, 4) : placed.note || placed.item) : p.firstRent ? p.firstRent + " " + y + " (first rent on the P&L)" : "not recorded yet"));
+      L.push("- Closing statement: " + cite(docFor(p.name, /purchase|bought|buy/i)));
+    });
+    var homesAll = P.homes.concat(P.flips);
+    P.sales.forEach(function (s) {
+      var h = homesAll.filter(function (x) { return same(x.name, s.name); })[0];
+      var gain = h ? total(Object.keys(h.cap).filter(function (l) { return /gain|sale/i.test(l); }).map(function (l) { return h.cap[l]; })) : 0;
+      L.push("", "Sale: " + s.name + ", closed " + s.date + " (" + (s.rental ? "a rental" : "a flip") + ")");
+      L.push("- Price: " + m2(s.price));
+      s.costList.forEach(function (c) { L.push("- " + c.label + ": " + m2(c.amount)); });
+      L.push("- Loan payoff: " + m2(s.payoff));
+      L.push("- Net to the Fund: " + m2(s.net));
+      L.push("- " + (gain ? "The P&L's Capital Gains (sales) figure for this home (" + m2(gain) + ")" : "Any Capital Gains (sales) figure in the P&L for this home") + " is net cash to the Fund, not the gain.");
+      L.push("- Closing statement: " + cite(docFor(s.name, /sale|sold|sell/i)));
+    });
+    if (P.samLoans) {
+      var S = P.samLoans, open = S.paid.filter(function (e) { return e.confirm; });
+      L.push("", "Interest the Fund paid Sam in " + y + ": " + m2(S.interestPaid));
+      S.groups.filter(function (g) { return g.count; }).forEach(function (g) { L.push("- " + g.group + ": " + m2(g.paid) + " (" + g.count + " payment" + (g.count === 1 ? "" : "s") + ")"); });
+      open.forEach(function (e) { L.push("- Open, to confirm with Jack: " + e.date + ", " + e.group + ", " + m2(e.amount) + (e.note ? " (" + e.note + ")" : "")); });
+    }
+    if (P.pnlNotes.length) {
+      L.push("", "Notes on P&L cells");
+      P.pnlNotes.forEach(function (n) { L.push("- " + n.cell + (n.home || n.month ? " (" + [n.home, n.month].filter(Boolean).join(", ") + ")" : "") + ": " + n.text); });
+    }
+    var notes = P.items.filter(function (i) { return i.kind === "Note for Derrick"; });
+    if (notes.length) {
+      L.push("", "Notes for Derrick");
+      notes.forEach(function (i) { L.push("- " + i.item + (i.note ? " " + i.note : "")); });
+    }
+    return L.length ? ["Context for Derrick:"].concat(L) : [];
+  }
+
+  /** "Still coming": everything still open on the page's Still missing list. */
+  function stillComing(P) {
+    return P.missing.length ? ["Still coming:"].concat(P.missing.map(function (m) { return "- " + (m.lvl === "check" ? "To check: " : "") + m.text; })) : [];
+  }
+
   /** A short plain-text email for Derrick. It only opens in a mail app; an owner reviews it and sends it. */
   function emailBody(P, links, signer) {
     var L = [];
     L.push("Hi Derrick,", "", "Here is The Fund Worldwide, LLC's " + P.year + " organizer for the 1065 and our K-1s. The numbers are our P&L totals as entered; the treatment is your call.");
     if (links && links.sheet) L.push("", "Organizer (one tab, prints to PDF): " + links.sheet);
     if (links && links.pnl) L.push("Full " + P.year + " P&L: " + links.pnl);
-    L.push("", "Highlights:");
+    var C = context(P);
+    if (C.length) { L.push(""); Array.prototype.push.apply(L, C); }
+    L.push("", "The numbers:");
     L.push("- Rentals: rent " + money(P.totals.income) + "; loan payments " + money(P.totals.loans) + " (principal + interest); other costs " + money(P.totals.other));
     P.sales.forEach(function (s) { L.push("- Sold " + s.name + " on " + s.date + (s.price ? " for " + money(s.price) : "")); });
     P.purchases.forEach(function (p) { L.push("- Bought " + p.name + (p.date ? " on " + p.date : "")); });
     if (P.samLoans) L.push("- Interest the Fund paid Sam: " + money(P.samLoans.interestPaid) + " (" + P.samLoans.groups.filter(function (g) { return g.count; }).map(function (g) { return money(g.paid) + " on the " + g.group; }).join(", ") + "); principal owed to him " + money(P.samLoans.principal));
     if (P.cash) L.push("- Bank balance Dec 31: " + money(P.cash.amount));
-    P.items.filter(function (i) { return i.kind === "Note for Derrick" || i.kind === "Debt forgiven"; }).forEach(function (i) { L.push("- " + (i.kind === "Debt forgiven" ? "Debt forgiven: " : "") + i.item + (i.amount != null ? " (" + money(i.amount) + ")" : "") + (i.note ? ". " + i.note : "")); });
-    var open = P.missing.filter(function (m) { return m.lvl === "need"; });
-    if (open.length) { L.push("", "Still coming:"); open.forEach(function (m) { L.push("- " + m.text); }); }
+    P.items.filter(function (i) { return i.kind === "Debt forgiven"; }).forEach(function (i) { L.push("- " + (i.kind === "Debt forgiven" ? "Debt forgiven: " : "") + i.item + (i.amount != null ? " (" + money(i.amount) + ")" : "") + (i.note ? ". " + i.note : "")); });
+    var open = stillComing(P);
+    if (open.length) { L.push(""); Array.prototype.push.apply(L, open); }
     L.push("", "Thanks,", signer || "Sam");
     return L.join("\n");
   }
 
-  var api = { build: build, sheetRows: sheetRows, emailBody: emailBody, key: key, same: same, yearEnd: yearEnd, PARTNERS: PARTNERS };
+  var api = { build: build, sheetRows: sheetRows, emailBody: emailBody, context: context, key: key, same: same, yearEnd: yearEnd, PARTNERS: PARTNERS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FundTax = api;
 })(this);

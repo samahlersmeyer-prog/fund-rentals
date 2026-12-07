@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-07d';
+const CODE_VERSION = '2026-12-07e';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -233,6 +233,7 @@ const OWNER_ACTIONS = {
   setDebtBalances: () => setDebtBalances,
   saveSale: () => saveSale,
   confirmSamInterest: () => confirmSamInterest,
+  setLeadStage: () => setLeadStage,
   refreshHomeComps: () => refreshHomeComps,
 };
 
@@ -1412,6 +1413,10 @@ function readProjects_(ss, all) {
     concessions: num_(get(r, 'seller concessions')),
     other: num_(get(r, 'other closing costs')),
     payoff: num_(get(r, 'loan payoff')),
+    // Every column between Sale price and Loan payoff is a closing cost, so a new one shows up without a code change.
+    costs: head.map((h, c) => ({ label: String(v[0][c]).trim(), amount: num_(r[c]), c: c }))
+      .filter((x) => x.c > col('sale price') && x.c < col('loan payoff') && col('sale price') >= 0 && x.amount)
+      .map((x) => ({ label: x.label, amount: x.amount })),
     invested: num_(get(r, 'total invested')),
     done: get(r, 'done') === true,
     notes: String(get(r, 'notes') || ''),
@@ -2826,6 +2831,23 @@ function saveContact(c) {
   } finally { lock.releaseLock(); }
 }
 
+/** Sets one contact's Stage (the Today tab's Handled button on a Zillow lead). Touches only Stage and Updated. */
+function setLeadStage(id, stage) {
+  const email = requireOwner_();
+  if (PROSPECT_STAGES.indexOf(stage) < 0) throw new Error('Unknown stage.');
+  const ss = pnl_();
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const c = readContacts_(ss).find((x) => x.id === String(id || ''));
+    if (!c) throw new Error('That lead is gone from Owner Contacts. Refresh the page.');
+    const sh = contactsSheet_(ss);
+    sh.getRange(c.row, 4).setValue(stage);
+    sh.getRange(c.row, 13).setValue("'" + ymd_(new Date()));
+    if (c.stage !== stage) logSheet_(ss).appendRow([new Date(), c.id, c.name, 'Note', 'Stage: ' + (c.stage || 'none') + ' → ' + stage, ownerName_(email)].map(plainCell_));
+  } finally { lock.releaseLock(); }
+  return true;
+}
+
 /** Log a call, text, email, showing or note against a contact (or a tenant). Optionally sets the next follow-up. */
 function addContactLog(id, name, kind, note, followUp) {
   const email = currentEmail_();
@@ -4095,6 +4117,30 @@ function readOwnerLoans_(ss) {
   return out;
 }
 
+/**
+ * P&L cell notes Derrick should read: judgment collections and money moved out of or kept in General Business.
+ * One entry per matching line of a note, with the home (the block's column) and month it sits in.
+ */
+const TAX_NOTE_RE_ = /judgment|moved from general business|kept .*? in general business/i;
+function taxNotes_(book) {
+  const out = [];
+  book.getSheets().forEach((sh) => {
+    const name = sh.getName();
+    if (!PNL_OPS_TABS_.test(name) && !PNL_CAP_TABS_.test(name) && !/^gen(eral)?\s*bus|^gen\s*biz/i.test(name)) return;
+    const rng = sh.getDataRange(), notes = rng.getNotes(), vals = rng.getValues();
+    notes.forEach((row, r) => row.forEach((note, c) => {
+      const lines = String(note || '').split('\n').map((l) => l.trim()).filter((l) => TAX_NOTE_RE_.test(l));
+      if (!lines.length) return;
+      let h = r; // walk up to the block's header row, as readToAllocate_ does
+      while (h > 0 && MONTHS.indexOf(String(vals[h][1]).trim().slice(0, 3)) >= 0) h--;
+      const month = MONTHS.indexOf(String(vals[r][1]).trim().slice(0, 3)) >= 0 ? String(vals[r][1]).trim().slice(0, 3) : '';
+      const home = h < r ? String(vals[h][c] || '').trim() : '';
+      lines.forEach((l) => out.push({ cell: name + '!' + colLetter_(c + 1) + (r + 1), home: home, month: month, text: l }));
+    }));
+  });
+  return out;
+}
+
 /** Derrick's email: the TAX_PREPARER_EMAIL script property, else the first People contact typed Accountant. */
 function taxPreparer_(ss) {
   const p = prop_('TAX_PREPARER_EMAIL');
@@ -4123,6 +4169,7 @@ function getTaxData(year) {
     tenants: T(() => { const ids = (readListings_(ss).units || []).map((u) => u.id); return readTenants_(ss, []).filter((t) => !ids.length || ids.indexOf(t.unitId) >= 0).map((t) => ({ unit: t.unit, name: t.name, deposit: t.deposit })); }),
     ownerLoans: T(() => readOwnerLoans_(ss)),
     items: T(() => readTaxItems_(ss, year)),
+    pnlNotes: book ? T(() => taxNotes_(book)) : [],
     preparer: T(() => taxPreparer_(ss)),
     // A link to every tab a "still missing" item can point at: the year's P&L tabs and the record tabs.
     links: T(() => {
