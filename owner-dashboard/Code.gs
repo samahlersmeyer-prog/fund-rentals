@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-07c';
+const CODE_VERSION = '2026-12-07d';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -1607,7 +1607,8 @@ function allocNote_(note) {
 /**
  * Moves money from a TO ALLOCATE cell to a house column in the same block and month, from the dashboard.
  * `item` is the item's number in the note (or -1 for a typed amount). `column` is the house's column name,
- * or '__off' to take it off the P&L (billed back to a tenant, or not a business cost).
+ * '__off' to take it off the P&L (billed back to a tenant, or not a business cost), or '__keep' to mark it allocated
+ * where it is (it stays in General Business: nothing moves, only the note changes).
  * Both cells keep their formulas (a number is added to, a formula gets "+amount" / "-amount"), and both notes say what moved.
  */
 function allocateCell(cell, item, amount, column) {
@@ -1648,8 +1649,8 @@ function allocateCell(cell, item, amount, column) {
       if (f) rng.setFormula(f + (delta < 0 ? '-' : '+') + Math.abs(delta));
       else rng.setValue(Math.round((num_(rng.getValue()) + delta) * 100) / 100);
     };
-    let dest = 'off P&L';
-    if (column !== '__off') {
+    let dest = column === '__keep' ? 'General Business' : 'off P&L';
+    if (column !== '__off' && column !== '__keep') {
       const c = head.findIndex((x, k) => k >= 2 && x.toLowerCase() === String(column || '').trim().toLowerCase());
       if (c < 0 || /general business|^totals?$/i.test(head[c])) throw new Error('No "' + column + '" column in that block.');
       const tgt = sh.getRange(row, c + 1);
@@ -1658,7 +1659,7 @@ function allocateCell(cell, item, amount, column) {
       tgt.setNote((tn ? tn + '\n' : '') + what + ' from General Business (' + today + ', ' + who + ')');
       dest = head[c];
     }
-    bump(src, -amt);
+    if (column !== '__keep') bump(src, -amt);
 
     // Update the source note: check the line off, lower the "= $" left, and drop TO ALLOCATE when nothing's left.
     const left = Math.round((remainingBefore - amt) * 100) / 100;
@@ -1673,7 +1674,7 @@ function allocateCell(cell, item, amount, column) {
     if (/=\s*\$[\d,]+(?:\.\d+)?\s*\.?\s*$/.test(line.split(/\.\s+(?=[A-Z])/)[0])) line = line.replace(/=\s*\$[\d,]+(?:\.\d+)?/, '= $' + left.toFixed(2));
     if (left < 0.01) line = line.replace(/TO ALLOCATE/i, 'ALLOCATED');
     lines[li] = line;
-    lines.push((column === '__off' ? 'Moved $' + amt.toFixed(2) + ' off the P&L' : 'Moved $' + amt.toFixed(2) + ' to ' + dest) + ' (' + (it ? it.label + ', ' : '') + today + ', ' + who + ')');
+    lines.push((column === '__keep' ? 'Kept $' + amt.toFixed(2) + ' in General Business' : column === '__off' ? 'Moved $' + amt.toFixed(2) + ' off the P&L' : 'Moved $' + amt.toFixed(2) + ' to ' + dest) + ' (' + (it ? it.label + ', ' : '') + today + ', ' + who + ')');
     src.setNote(lines.join('\n'));
     return { left: left, dest: dest, month: month };
   } finally {

@@ -1376,7 +1376,7 @@
     if (alloc.length) {
       h += '<div class="h3">To allocate (' + money(alloc.reduce(function (t, a) { return t + a.amount; }, 0)) + ")</div>" +
         alloc.map(allocCard).join("") +
-        '<p class="sub" style="margin:4px 0 0">Pick a house and tap Move: it comes out of General Business and goes into that house\'s column for the same month in the P&amp;L, with a note on both cells. Once nothing\'s left, it drops off this list.</p>';
+        '<p class="sub" style="margin:4px 0 0">Pick a house and tap Move: it comes out of General Business and goes into that house\'s column for the same month in the P&amp;L, with a note on both cells. "Keep in General Business" marks it split without moving it. Once nothing\'s left, it drops off this list.</p>';
     }
     h += '<div class="h3">Tasks</div>';
     h += openTodos.length ? openTodos.map(todoRow).join("") : '<p class="empty">Nothing open.</p>';
@@ -1391,7 +1391,7 @@
     var key = a.cell;
     var houses = function (sel) {
       return '<select data-alloc-col aria-label="House"><option value="">House…</option>' + (a.columns || []).map(function (c) { return "<option" + (c === sel ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") +
-        '<option value="__off">Billed back / not a P&amp;L cost</option></select>';
+        '<option value="__keep">Keep in General Business</option><option value="__off">Billed back / not a P&amp;L cost</option></select>';
     };
     var open = allocOpen === key;
     var h = '<details class="alloc" data-cell="' + esc(key) + '"' + (open ? " open" : "") + '><summary><span><b>' + esc(a.section.replace(/^Operating /, "").replace("Utilties", "Utilities")) + " · " + esc(a.month) + '</b><br><span class="m" style="color:var(--muted);font-size:12.5px">' + esc(a.column) + " · " + esc(a.cell) + "</span></span><span>" + money(a.amount, true) + " left</span></summary>";
@@ -2565,7 +2565,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-07c"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-07d"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -2953,10 +2953,23 @@
     return h + "</div>";
   }
   function taxDone(msg) { toast(msg); TAX.open = -1; TAX.data = null; loadTax(TAX.year); }
+  // A failed save says so in the form itself (and a toast), so it can't pass unnoticed.
+  function taxFail(btn, err) {
+    if (btn) btn.disabled = false;
+    var msg = "Didn't save: " + errText(err);
+    toast(msg);
+    var box = btn && btn.closest("form, .tax-fix");
+    if (!box) return;
+    var p = box.querySelector(".tax-err");
+    if (!p) { p = document.createElement("p"); p.className = "err tax-err"; p.setAttribute("role", "alert"); box.appendChild(p); }
+    p.textContent = msg;
+  }
   function taxRun(btn, name, args, msg) {
     if (btn) { if (btn.disabled) return; btn.disabled = true; }
-    var call = FundAPI.run.withSuccessHandler(function () { taxDone(msg); }).withFailureHandler(function (err) { if (btn) btn.disabled = false; toast(errText(err)); });
-    call[name].apply(call, args);
+    try {
+      var call = FundAPI.run.withSuccessHandler(function () { taxDone(msg); }).withFailureHandler(function (err) { taxFail(btn, err); });
+      call[name].apply(call, args);
+    } catch (err) { taxFail(btn, err); }
   }
   document.addEventListener("change", function (e) { if (e.target.matches && e.target.matches("[data-tax-year]")) loadTax(+e.target.value); });
   window.addEventListener("afterprint", function () { document.body.classList.remove("print-tax"); });
@@ -3005,8 +3018,12 @@
     var f = e.target.closest && e.target.closest("[data-tax-add], [data-tax-fixform]");
     if (!f) return;
     e.preventDefault();
-    var g = function (n) { return f.elements[n] ? f.elements[n].value.trim() : ""; };
     var b = f.querySelector("button[type=submit]");
+    try { taxSubmit(f, b); } catch (err) { taxFail(b, err); }
+  });
+  function taxSubmit(f, b) {
+    // namedItem, not elements[n]: a field named "item" would return the collection's item() method instead.
+    var g = function (n) { var el = f.elements.namedItem(n); return el ? el.value.trim() : ""; };
     if (f.hasAttribute("data-tax-add")) return taxRun(b, "addTaxItem", [{ year: TAX.year, kind: g("kind"), item: g("item"), amount: g("amount"), who: g("who"), date: g("date"), link: g("link"), note: g("note") }], "Added.");
     var kind = f.getAttribute("data-tax-fixform");
     var list = [].filter.call(f.elements, function (el) { return /^b:/.test(el.name) && el.value.trim(); }).map(function (el) { return { name: el.name.slice(2), item: el.name.slice(2), balance: el.value.trim(), amount: el.value.trim() }; });
@@ -3014,7 +3031,7 @@
     if (kind === "debts") return taxRun(b, "setDebtBalances", [list, g("asOf")], "Balances saved.");
     if (kind === "cash") return taxRun(b, "addBalance", [g("amount"), g("asOf")], "Dec 31 balance saved.");
     if (kind === "sale") return taxRun(b, "saveSale", [{ name: g("name"), close: g("close"), price: g("price"), agent: g("agent"), concessions: g("concessions"), other: g("other"), payoff: g("payoff") }], "Sale saved and marked Done.");
-  });
+  }
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-refresh-values]");
     if (!b) return;
