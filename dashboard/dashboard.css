@@ -771,3 +771,27 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
 @media (prefers-reduced-motion: no-preference) { button:not(:disabled):active, a.act:active, a.btn:active, .btn:active, summary:active { transform: scale(.97); } }
 @media (prefers-reduced-motion: reduce) { button:not(:disabled):active, a.act:active, a.btn:active, .btn:active, summary:active { opacity: .7; } }
 @media (max-width: 760px) { input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px !important; } }
+
+/* Taxes tab: the year-end package for Derrick */
+.tax-year { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); }
+.tax-year select { font: 600 14px var(--sans); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 6px 8px; background: var(--surface); color: var(--ink); }
+.tax-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.tax-items li { align-items: flex-start; }
+.tax-items li > span:nth-child(2) { flex: 1; min-width: 0; }
+.tax-del { padding: 5px 10px; font-size: 12.5px; }
+.tax-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 14px; }
+.tax-add input, .tax-add select { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; font: 14px var(--sans); background: var(--surface); }
+.tax-add input[name=item], .tax-add input[name=note] { grid-column: span 2; }
+@media (max-width: 760px) { .tax-add { grid-template-columns: 1fr 1fr; } .tax-add input[name=item], .tax-add input[name=note], .tax-add input[name=link] { grid-column: 1 / -1; } }
+.tax-add input:focus-visible, .tax-add select:focus-visible, .tax-year select:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+/* "Print or save as PDF" on the Taxes tab prints just the package */
+@media print {
+  body.print-tax header.top, body.print-tax .tabs, body.print-tax footer, body.print-tax .band, body.print-tax [data-panel]:not([data-panel="taxes"]),
+  body.print-tax .tax-acts, body.print-tax .tax-add, body.print-tax .tax-del, body.print-tax .tax-year, body.print-tax .toast, body.print-tax .subnav { display: none !important; }
+  body.print-tax [data-panel="taxes"] { display: block !important; }
+  body.print-tax .card { box-shadow: none; break-inside: avoid-page; border-color: #ccc; }
+  body.print-tax .tbl-wrap { overflow: visible; margin: 0; padding: 0; }
+  body.print-tax table { font-size: 9.5pt; }
+  body.print-tax .wrap { padding: 0 !important; }
+}
