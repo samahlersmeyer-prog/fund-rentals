@@ -226,7 +226,27 @@
       low: low2, source: source };
   }
 
-  var api = { RULES: RULES, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
+  /**
+   * The open month projected to its end, for the P&L table's "(projected)" column. Shown only, never saved.
+   *   Rent: what's in so far plus each lease's unpaid balance. "In so far" is the Ops tab's postings or the rent log's
+   *     payments, whichever is more: Ops is posted by hand and lags the log, and mixing Ops postings with balances owed
+   *     against the log drops every payment that's logged but not posted yet.
+   *   Loans and insurance: last closed month's amount when this month's isn't in yet. Utilities and repairs: the
+   *     recent average when this month's is lower. Property tax: as entered. Nothing comes in under what's in already.
+   * part {income, loans, taxes, insurance, utilities, expenses}: this month on the Ops tab. leases [{due, paid}]: the
+   * rent roll this month. known {loans, insurance, utilities, expenses}: what a full month usually runs.
+   * Returns the table's lines: [income, loans, tax, other, insurance, utilities, repairs, total out, profit].
+   */
+  function projectMonth(part, leases, known) {
+    var paid = 0, owed = 0, up = function (a, b) { return Math.max(a || 0, b || 0); };
+    (leases || []).forEach(function (x) { paid += x.paid || 0; if (x.due - x.paid >= 1) owed += x.due - x.paid; });
+    var inc = up(part.income, paid) + owed, ln = up(part.loans, known.loans), ins = up(part.insurance, known.insurance);
+    var ut = up(part.utilities, known.utilities), ex = up(part.expenses, known.expenses), tx = part.taxes || 0;
+    var r = function (n) { return Math.round(n * 100) / 100; }, other = ins + ut + ex, out = ln + tx + other;
+    return [inc, ln, tx, other, ins, ut, ex, out, inc - out].map(r);
+  }
+
+  var api = { RULES: RULES, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FundFinance = api;
 })(this);

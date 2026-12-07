@@ -454,28 +454,25 @@
     // The partial month shows what's entered so far, as is (no tax spreading): same order as the lines above.
     var pOther = PM ? PM.insurance + PM.utilities + PM.expenses : 0, pOut = PM ? PM.loans + PM.taxes + pOther : 0;
     var partVals = PM ? [PM.income, PM.loans, PM.taxes, pOther, PM.insurance, PM.utilities, PM.expenses, pOut, PM.income - pOut] : [];
-    // Projected = actual so far + what's still expected; shown only, never saved. Rent: each lease's rent on the rent roll
-    // less what's posted to it this month. Loans and insurance: last closed month's amount when this month's isn't in yet.
-    // Utilities and repairs: the last 3 closed months' average. Property tax: as entered.
+    // Projected: the month to its end (F.projectMonth, tested in tests/finance.test.js). Shown only, never saved.
     var still = [], projVals = [];
     if (PM) {
       var RN = d.rent || {}, names = {};
+      var leases = RN.thisMonth && +RN.thisMonth.slice(5) - 1 === pm ? RN.units || [] : [];
       (d.tenants || []).forEach(function (t) { if (t.unitId && t.name) (names[t.unitId] = names[t.unitId] || []).push(t.name); });
-      still = (RN.thisMonth && +RN.thisMonth.slice(5) - 1 === pm ? RN.units || [] : []).filter(function (x) { return x.due - x.paid >= 1; })
+      still = leases.filter(function (x) { return x.due - x.paid >= 1; })
         .map(function (x) { return { tenant: (names[x.unitId] || []).join(" & "), unit: x.unit, amount: Math.round((x.due - x.paid) * 100) / 100 }; });
       var avg3 = function (a) { var t = 0, n = 0; for (var k = Math.max(0, last - 2); k <= last; k++) { t += a[k] || 0; n++; } return n ? t / n : 0; };
-      var jIn = PM.income + still.reduce(function (t, x) { return t + x.amount; }, 0);
-      var jLoans = Math.max(PM.loans, loans[last] || 0), jIns = Math.max(PM.insurance, insurance[last] || 0);
-      var jUt = Math.max(PM.utilities, avg3(utilities)), jEx = Math.max(PM.expenses, avg3(expenses));
-      var jOther = jIns + jUt + jEx, jOut = jLoans + PM.taxes + jOther;
-      projVals = [jIn, jLoans, PM.taxes, jOther, jIns, jUt, jEx, jOut, jIn - jOut];
+      projVals = F.projectMonth(PM, leases, { loans: loans[last], insurance: insurance[last], utilities: avg3(utilities), expenses: avg3(expenses) });
+      // The check: no projected line (profit aside) under what's in so far.
+      partVals.slice(0, 8).forEach(function (v, i) { if (projVals[i] < v - 0.005) console.error("P&L projected " + lines[i][0] + " is under actual so far", projVals[i], v); });
     }
     var mPl = '<section class="card o-pl"><div class="today-head"><div><h2>Profit &amp; loss</h2></div>' +
       '<span class="seg" role="group" aria-label="How property tax is shown"><button type="button" data-plmode="actual" aria-pressed="' + !run + '">Actual</button><button type="button" data-plmode="run" aria-pressed="' + run + '">Run rate</button></span></div>' +
       '<p class="sub">' + (run
         ? "Run rate: this year's property tax (" + money(taxYear) + (fallIn > 0 ? ", both installments" : ", estimated as twice the spring bill") + ") spread evenly at " + money(taxMonth) + " a month, so every month shows what it really costs to hold the portfolio. Everything else is actual."
         : "Operations, from the Monthly Summaries tab. Costs are split into loan payments, property tax, and everything else. Months not entered yet are greyed out. Switch to Run rate to spread property tax across the year.") +
-        (pm >= 0 ? " " + MONTHS[pm] + " is still open: <b>actual so far</b> is what's on the Ops tab; <b>projected</b> adds the rent still expected (below), loans and insurance at last month's amounts if not posted yet, and utilities and repairs at the 3-month average. Both stay out of YTD, margin, averages and run rate, and turn into one normal column when the month ends." : "") +
+        (pm >= 0 ? " " + MONTHS[pm] + " is still open: <b>actual so far</b> is what's on the Ops tab; <b>projected</b> is rent in so far (the Ops tab or the rent log, whichever is ahead) plus the rent still expected (below), loans and insurance at last month's amounts if not posted yet, and utilities and repairs at the 3-month average. Both stay out of YTD, margin, averages and run rate, and turn into one normal column when the month ends." : "") +
       '</p><div class="tbl-edge"><div class="tbl-wrap"><table><thead><tr><th></th>' +
       MONTHS.map(function (m, i) { return i === pm ? '<th class="sofar" title="On the Ops tab so far; not in YTD until the month ends">' + m + ' (actual so far)</th><th class="partial" data-cur title="Actual so far plus what\'s still expected; never saved to the sheet">' + m + " (projected)</th>" : '<th class="' + (i > last ? "muted" : "") + '"' + (i === last && pm < 0 ? " data-cur" : "") + ">" + m + "</th>"; }).join("") + "<th>YTD</th></tr></thead><tbody>" +
       lines.map(function (L, li) {
@@ -491,7 +488,7 @@
       (!PM ? "" : '<div class="h3">Still expected in ' + FULL[pm] + "</div>" + (still.length
         ? '<div class="tbl-wrap"><table class="still"><thead><tr><th>Tenant</th><th>Property</th><th>Amount</th></tr></thead><tbody>' +
           still.map(function (x) { return "<tr><td>" + esc(x.tenant || "—") + "</td><td>" + esc(x.unit) + "</td><td>" + money(x.amount) + "</td></tr>"; }).join("") +
-          '<tr class="sum"><td>Total</td><td></td><td>' + money(projVals[0] - PM.income) + "</td></tr></tbody></table></div>"
+          '<tr class="sum"><td>Total</td><td></td><td>' + money(still.reduce(function (t, x) { return t + x.amount; }, 0)) + "</td></tr></tbody></table></div>"
         : '<p class="empty">Every lease is paid up for ' + FULL[pm] + ".</p>")) + "</section>";
     html += mView("overview", mOver + todoCard(d) + projectsCard(d)) + mView("pnl", mPl + mChart + propertyCard() + histCard()) +
       mView("debt", money3(FIN)) + mView("utilities", expensesPanel(d)) + "</div>";

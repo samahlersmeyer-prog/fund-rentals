@@ -120,4 +120,21 @@ const V5 = F.valueNow(100000, "2024-11-24", { value: 70000, comps: 4, miss: 0.06
 assert.strictEqual(V5.source, "picked appraisal"); assert.strictEqual(V5.value, 106000); assert.strictEqual(V5.low, 106000);
 const V6 = F.valueNow(100000, "2024-11-24", { value: 125000, comps: 4, miss: 0.06 }, now, null, "comps");
 assert.strictEqual(V6.source, "picked comps"); assert.strictEqual(V6.value, 125000);
+// projectMonth: the open month to its end. Made-up month: Ops has 3,000 of rent posted; the rent log has 5,000 paid
+// across three leases of 2,000 each, one still owing 1,000 → rent = max(3,000, 5,000) + 1,000 = 6,000 (the roll's total).
+// Loans 1,800 posted of a usual 2,400 → 2,400. Insurance posted in full (500) stays 500. Utilities 50 vs avg 300 → 300.
+// Repairs 900 vs avg 400 → 900 (never under what's in). Tax 0. Out = 2,400 + 500 + 300 + 900 = 4,100. Profit 1,900.
+const part = { income: 3000, loans: 1800, taxes: 0, insurance: 500, utilities: 50, expenses: 900 };
+const leases = [{ due: 2000, paid: 2000 }, { due: 2000, paid: 2000 }, { due: 2000, paid: 1000 }];
+const known = { loans: 2400, insurance: 500, utilities: 300, expenses: 400 };
+const P = F.projectMonth(part, leases, known);
+assert.deepStrictEqual(P, [6000, 2400, 0, 1700, 500, 300, 900, 4100, 1900]);
+// Ops ahead of the log (a payment posted that isn't logged): Ops counts, the balance owed still adds.
+assert.strictEqual(F.projectMonth({ income: 5500 }, leases, {})[0], 6500);
+// The check: every projected line (all but profit) is at least what's in so far, whichever source is ahead.
+const actualLines = (p) => { const o = p.insurance + p.utilities + p.expenses; return [p.income, p.loans, p.taxes, o, p.insurance, p.utilities, p.expenses, p.loans + p.taxes + o]; };
+[[part, leases, known], [{ income: 9000, loans: 3000, taxes: 700, insurance: 600, utilities: 400, expenses: 50 }, leases, known], [part, [], {}]].forEach(function (c, k) {
+  const proj = F.projectMonth(c[0], c[1], c[2]);
+  actualLines(c[0]).forEach(function (v, i) { assert.ok(proj[i] >= v - 0.005, "case " + k + " line " + i + ": projected " + proj[i] + " < actual " + v); });
+});
 console.log("finance tests: all passed");
