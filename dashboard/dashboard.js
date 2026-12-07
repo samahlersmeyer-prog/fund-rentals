@@ -453,9 +453,10 @@
       var missed = p.promised && p.promised < today;
       return '<span class="plan' + (missed ? " missed" : "") + '">' + (p.tenant ? "<b>" + esc(p.tenant.split(" ")[0]) + "</b> " : "") +
         (p.promised ? (missed ? "said by " : "paying by ") + "<b>" + dayFmt(p.promised) + "</b>" : "no date yet") + (p.amount ? " · " + money(p.amount) : "") +
-        (missed ? ' <span class="pill neg">Date passed</span>' : "") + (p.note ? '<span class="pn">' + esc(p.note) + "</span>" : "") +
+        (missed ? ' <b class="late">· date passed</b>' : "") + (p.note ? '<span class="pn">' + esc(p.note) + "</span>" : "") +
         '<span class="pn m">' + esc([p.by, p.updated ? dayFmt(p.updated) : ""].filter(Boolean).join(" · ")) + "</span></span>";
     }).join("") : '<span class="plan none">No word yet on when they\'ll pay</span>';
+    h += '<button type="button" class="linkbtn plan-edit" data-rent-plan="' + esc(x.unitId) + '" data-month="' + (x.dueDate || "").slice(0, 7) + '">' + (plans.length ? "Update" : "Add what they said") + "</button>";
     var phones = unitTenants(x.unitId).map(function (t) { var k = String(t.phone || "").replace(/\D/g, "").slice(-10); return k.length === 10 ? k : ""; }).filter(Boolean);
     return h + (phones.length ? '<span class="m lasttext" data-lm-last="' + phones.join(",") + '"></span>' : "");
   }
@@ -466,7 +467,7 @@
       money(x.paid) + " of " + money(x.due) + (pays ? " · " + pays : "") + "</span>" + planLines(x) + "</span>" +
       '<span class="r"><span class="pill ' + RENT_PILL[x.status] + '">' + x.status + "</span>" +
       (x.status !== "Paid" ? '<button type="button" class="act" data-rent-mark="' + esc(x.unitId) + '" data-month="' + month + '" data-left="' + Math.max(0, Math.round((x.due - x.paid) * 100) / 100) + '" data-name="' + esc(x.unit) + '">Mark paid</button>' : "") +
-      (x.status === "Late" || x.status === "Partial" ? '<button type="button" class="act" data-rent-plan="' + esc(x.unitId) + '" data-month="' + month + '">Update</button>' : "") + "</span></div>";
+ "</span></div>";
   }
   function rentDialog(btn) {
     var dl = $("rentDlg");
@@ -525,11 +526,19 @@
   document.addEventListener("submit", function (e) {
     if (e.target.id !== "planForm") return;
     e.preventDefault();
-    var f = e.target, fd = new FormData(f), btn = f.querySelector("[type=submit]");
-    btn.disabled = true; btn.textContent = "Saving…";
-    FundAPI.run.withSuccessHandler(function () { $("planDlg").close(); toast("Saved."); load(); })
-      .withFailureHandler(function (err) { btn.disabled = false; btn.textContent = "Save"; toast(errText(err)); })
-      .saveRentPlan({ unitId: f.getAttribute("data-unit"), month: f.getAttribute("data-month"), tenant: fd.get("tenant"), promised: fd.get("promised"), amount: fd.get("amount"), note: fd.get("note") });
+    var f = e.target, fd = new FormData(f);
+    var x = { unitId: f.getAttribute("data-unit"), month: f.getAttribute("data-month"), tenant: fd.get("tenant"), promised: fd.get("promised"), amount: fd.get("amount"), note: fd.get("note") };
+    var R = (LAST && LAST.rent) || {};
+    (R.units || []).concat(R.last || []).forEach(function (u) {
+      if (u.unitId !== x.unitId || (u.dueDate || "").slice(0, 7) !== x.month) return;
+      u.plans = (u.plans || []).filter(function (p) { return (p.tenant || "").toLowerCase() !== String(x.tenant || "").toLowerCase(); });
+      if (x.promised || x.note) u.plans.push({ tenant: x.tenant, promised: x.promised, amount: +x.amount || 0, note: x.note, updated: todayKey(), by: (LAST.team || {}).me || "" });
+    });
+    $("planDlg").close();
+    if (LAST) { var y = window.scrollY; render(LAST); window.scrollTo(0, y); }
+    FundAPI.run.withSuccessHandler(function () { toast("Saved."); })
+      .withFailureHandler(function (err) { toast("Didn't save: " + errText(err)); load(); })
+      .saveRentPlan(x);
   });
   document.addEventListener("submit", function (e) {
     if (e.target.id !== "rentForm") return;
