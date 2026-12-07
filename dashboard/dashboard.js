@@ -466,6 +466,8 @@
       projVals = F.projectMonth(PM, leases, { loans: loans[last], insurance: insurance[last], utilities: avg3(utilities), expenses: avg3(expenses) });
       // The check: no projected line (profit aside) under what's in so far.
       partVals.slice(0, 8).forEach(function (v, i) { if (projVals[i] < v - 0.005) console.error("P&L projected " + lines[i][0] + " is under actual so far", projVals[i], v); });
+      // Run rate: both open-month columns carry the spread property tax like every closed month; totals follow.
+      if (run) [partVals, projVals].forEach(function (V) { V[2] = taxMonth; V[7] = V[1] + V[2] + V[3]; V[8] = V[0] - V[7]; });
     }
     var mPl = '<section class="card o-pl"><div class="today-head"><div><h2>Profit &amp; loss</h2></div>' +
       '<span class="seg" role="group" aria-label="How property tax is shown"><button type="button" data-plmode="actual" aria-pressed="' + !run + '">Actual</button><button type="button" data-plmode="run" aria-pressed="' + run + '">Run rate</button></span></div>' +
