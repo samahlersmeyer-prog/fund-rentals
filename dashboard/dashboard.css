@@ -794,6 +794,7 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
 .tax-fix { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 10px; margin: 10px 0 4px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
 .tax-fix > .m, .tax-fix > .tax-mini, .tax-fix > p { grid-column: 1 / -1; margin: 0; }
 .tax-fix .act { justify-self: start; }
+.tax-add .tax-err { grid-column: 1 / -1; margin: 0; padding: 10px 12px; }
 .tax-f { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); min-width: 0; }
 .tax-f input { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; font: 16px var(--sans); background: var(--surface); color: var(--ink); min-width: 0; }
 .tax-f input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
