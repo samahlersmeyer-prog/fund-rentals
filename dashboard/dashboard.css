@@ -754,3 +754,12 @@ button.refresh { min-width: 32px; min-height: 32px; }
   .ghost { display: inline-flex; align-items: center; }
   button.refresh, .pd-x { min-width: 44px; min-height: 44px; }
 }
+
+/* Late rent follow-ups: what each tenant said, under the rent row */
+.rrow .plan { display: block; margin-top: 4px; font-size: 13px; line-height: 1.4; padding-left: 8px; border-left: 2px solid var(--line); }
+.rrow .plan.missed { border-left-color: var(--neg); }
+.rrow .plan.none { color: var(--muted); font-style: italic; }
+.rrow .plan .pn { display: block; }
+.rrow .lasttext { display: block; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rrow .lasttext:empty { display: none; }
+@media (max-width: 560px) { .rrow:has(.plan) { flex-wrap: wrap; } .rrow:has(.plan) .r { width: 100%; justify-content: flex-end; } }
