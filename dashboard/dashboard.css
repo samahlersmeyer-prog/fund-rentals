@@ -763,3 +763,4 @@ button.refresh { min-width: 32px; min-height: 32px; }
 .rrow .lasttext { display: block; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rrow .lasttext:empty { display: none; }
 @media (max-width: 560px) { .rrow:has(.plan) { flex-wrap: wrap; } .rrow:has(.plan) .r { width: 100%; justify-content: flex-end; } }
+.rrow .plan-edit { justify-self: start; min-height: 44px; padding: 10px 8px 10px 0; text-align: left; }
