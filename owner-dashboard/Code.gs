@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-07b';
+const CODE_VERSION = '2026-12-07c';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -229,6 +229,10 @@ const OWNER_ACTIONS = {
   addTaxItem: () => addTaxItem,
   removeTaxItem: () => removeTaxItem,
   saveTaxPackage: () => saveTaxPackage,
+  setLoanBalances: () => setLoanBalances,
+  setDebtBalances: () => setDebtBalances,
+  saveSale: () => saveSale,
+  confirmSamInterest: () => confirmSamInterest,
   refreshHomeComps: () => refreshHomeComps,
 };
 
@@ -3992,14 +3996,16 @@ function readBalanceSheet_(ss) {
     const url = sh.getParent().getUrl().replace(/\/edit.*$/, '') + '/edit#gid=' + sh.getSheetId();
     if (sh.getLastRow() < 2) return { rows: [], url: url };
     const v = sh.getRange(1, 1, sh.getLastRow(), BS_HEAD.length).getValues();
+    const fx = sh.getRange(1, 1, sh.getLastRow(), BS_HEAD.length).getFormulas();
     const head = v[0].map((h) => String(h).trim().toLowerCase());
     const get = (r, name) => r[head.indexOf(name.toLowerCase())];
     const n = (x) => (x === '' || x == null ? null : num_(x));
     return {
       url: url,
-      rows: v.slice(1).map((r) => {
+      rows: v.slice(1).map((r, i) => {
         const rate = rate_(get(r, 'Rate'));
         return {
+          calc: !!fx[i + 1][head.indexOf('amount')], // Amount is a formula: it follows another tab, so don't type over it
           item: String(get(r, 'Item') || '').trim(),
           kind: String(get(r, 'Kind') || '').trim().toLowerCase(),
           amount: n(get(r, 'Amount')), asOf: cellDate_(get(r, 'As of')),
@@ -4117,6 +4123,13 @@ function getTaxData(year) {
     ownerLoans: T(() => readOwnerLoans_(ss)),
     items: T(() => readTaxItems_(ss, year)),
     preparer: T(() => taxPreparer_(ss)),
+    // A link to every tab a "still missing" item can point at: the year's P&L tabs and the record tabs.
+    links: T(() => {
+      const o = {}, link = (sh) => sh.getParent().getUrl().replace(/\/edit.*$/, '') + '/edit#gid=' + sh.getSheetId();
+      if (book) book.getSheets().forEach((sh) => { o[sh.getName()] = link(sh); });
+      ['Owner Properties', 'Owner Projects', 'Owner Tenants', BALANCE_TAB, BS_TAB, 'Owner Loans', TAX_TAB].forEach((n) => { const sh = ss.getSheetByName(n); if (sh) o[n] = link(sh); });
+      return o;
+    }),
     team: T(() => readOwnerTeam_(ss).map((m) => ({ name: m.name, email: m.email }))),
   };
 }
@@ -4149,6 +4162,111 @@ function removeTaxItem(ref) {
     sh.deleteRow(checkRow_(sh, TAX_TAB, ref, 'That item is gone. Refresh the page.'));
   } finally { lock.releaseLock(); }
   return true;
+}
+
+// ---- Fixes made from the Taxes tab's "still missing" list (each writes one record tab, nothing in the P&L) ----
+
+/** Sets cells in rows found by a key column. rows: [{key, values: {Header: value}}]. Returns the keys not found. */
+function setByKey_(sh, keyHead, rows) {
+  const v = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), sh.getLastColumn()).getValues();
+  const head = v[0].map((h) => String(h).trim().toLowerCase());
+  const kc = head.indexOf(keyHead.toLowerCase());
+  if (kc < 0) throw new Error('The ' + sh.getName() + ' tab needs a ' + keyHead + ' column.');
+  const missing = [];
+  rows.forEach((x) => {
+    const r = v.findIndex((row, i) => i > 0 && String(row[kc]).trim() === String(x.key).trim());
+    if (r < 0) { missing.push(x.key); return; }
+    Object.keys(x.values).forEach((h) => {
+      const c = head.indexOf(h.toLowerCase());
+      if (c < 0) throw new Error('The ' + sh.getName() + ' tab needs a ' + h + ' column.');
+      sh.getRange(r + 1, c + 1).setValue(x.values[h]);
+    });
+  });
+  return missing;
+}
+const isoDay_ = (x) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(x || ''))) throw new Error('Pick the date.'); return "'" + x; };
+
+/** Dec 31 loan balances, from the statements: [{name, balance}], asOf "YYYY-MM-DD". Writes Owner Properties. */
+function setLoanBalances(list, asOf) {
+  requireOwner_();
+  const day = isoDay_(asOf);
+  const rows = (list || []).filter((x) => x && x.name && String(x.balance).trim() !== '').map((x) => ({ key: x.name, values: { 'Balance': num_(x.balance), 'Balance as of': day } }));
+  if (!rows.length) throw new Error('Enter at least one balance.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const missing = setByKey_(holdingsSheet_(pnl_()), 'Property', rows);
+    if (missing.length) throw new Error('Not on Owner Properties: ' + missing.join(', '));
+  } finally { lock.releaseLock(); }
+  return true;
+}
+
+/** Year-end balances for Owner Balance Sheet rows (cards, notes). Rows whose Amount is a formula are left alone. */
+function setDebtBalances(list, asOf) {
+  requireOwner_();
+  const day = isoDay_(asOf);
+  const ss = pnl_();
+  const calc = (readBalanceSheet_(ss).rows || []).filter((r) => r.calc).map((r) => r.item);
+  const rows = (list || []).filter((x) => x && x.item && String(x.amount).trim() !== '' && calc.indexOf(x.item) < 0).map((x) => ({ key: x.item, values: { 'Amount': num_(x.amount), 'As of': day } }));
+  if (!rows.length) throw new Error('Enter at least one balance.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const missing = setByKey_(ss.getSheetByName(BS_TAB), 'Item', rows);
+    if (missing.length) throw new Error('Not on Owner Balance Sheet: ' + missing.join(', '));
+  } finally { lock.releaseLock(); }
+  return true;
+}
+
+/** Records a sale on Owner Projects (adds the row, or fills in the one with that name) and checks Done. */
+function saveSale(x) {
+  requireOwner_();
+  x = x || {};
+  const name = String(x.name || '').trim().slice(0, 120);
+  if (!name) throw new Error('Which home sold?');
+  const n = (k) => (String(x[k] == null ? '' : x[k]).trim() === '' ? '' : num_(x[k]));
+  const values = {
+    'Target close': isoDay_(x.close), 'Sale price': n('price'), 'Buyer agent fee': n('agent'), 'Seller concessions': n('concessions'),
+    'Other closing costs': n('other'), 'Loan payoff': n('payoff'), 'Done': true,
+  };
+  if (!values['Sale price']) throw new Error('Enter the sale price from the closing statement.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = pnl_().getSheetByName('Owner Projects');
+    if (!sh) throw new Error('No Owner Projects tab.');
+    if (setByKey_(sh, 'Project', [{ key: name, values: values }]).length) {
+      const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map((h) => String(h).trim());
+      const row = head.map((h) => (h === 'Project' ? name : h === 'Status' ? 'Sold (entered on the Taxes tab)' : h in values ? values[h] : ''));
+      sh.appendRow(row);
+    }
+  } finally { lock.releaseLock(); }
+  return true;
+}
+
+/** Marks the year's "ask Jack" / "confirm with Jack" interest payments to Sam as confirmed (adds a line to each note). */
+function confirmSamInterest(year) {
+  const email = requireOwner_();
+  year = Number(year);
+  const sh = pnl_().getSheetByName('Owner Loans');
+  if (!sh) throw new Error('No Owner Loans tab.');
+  const v = sh.getDataRange().getValues();
+  const hr = v.findIndex((r) => String(r[0]).trim() === 'Date' && String(r[1]).trim() === 'Rate group');
+  if (hr < 0) throw new Error('The Owner Loans tab has no interest ledger.');
+  const tag = ' Confirmed with Jack (' + ownerName_(email) + ', ' + ymd_(new Date()) + ').';
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let n = 0;
+  try {
+    for (let r = hr + 1; r < v.length && String(v[r][0]).trim(); r++) {
+      const d = v[r][0] instanceof Date ? v[r][0] : new Date(String(v[r][0]));
+      const note = String(v[r][5] || '');
+      if (d.getFullYear() !== year || !/^interest paid/i.test(String(v[r][2]).trim()) || !/confirm with jack|ask jack/i.test(note) || /confirmed with jack/i.test(note)) continue;
+      sh.getRange(r + 1, 6).setValue(note + tag);
+      n++;
+    }
+  } finally { lock.releaseLock(); }
+  return n;
 }
 
 /**

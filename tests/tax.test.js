@@ -124,6 +124,21 @@ assert.ok(has(/Couldn't read Owner Properties \(boom\)/, "need", T.build(d4)));
 const d5 = base(); d5.blocks = [];
 assert.strictEqual(T.build(d5).through, "No rent entered");
 
+// Interest to Sam by loan group, and the rows to confirm with Jack.
+assert.deepStrictEqual(R.samLoans.groups.map((g) => [g.group, g.count, g.paid, g.principal]), [["8%", 2, 266.67, 10000]]);
+assert.deepStrictEqual(R.samLoans.paid.map((e) => e.confirm), [false, true]);
+// Every missing item says where tapping it goes (except the past-year and no-P&L notes).
+const go = (re) => R.missing.filter((x) => re.test(x.text))[0].go;
+assert.deepStrictEqual(go(/SOLD NEED NUMBER/), { sheet: "Cap", cell: "E80" });
+assert.deepStrictEqual(go(/^Jack's business costs/), { add: "Owner-paid expense", item: "", who: "Jack" });
+assert.deepStrictEqual(go(/Quiet Ct was bought/), { add: "Document", item: "Quiet Ct purchase closing statement" });
+assert.deepStrictEqual(go(/Elm Ave: rent stops/), { fix: "sale", name: "Elm Ave", sheet: "Owner Projects" });
+assert.deepStrictEqual(go(/Dec 31 loan statements/).names, ["Pine Rd"]);
+assert.ok(R.missing.every((x) => x.go), "every item is tappable");
+// Once confirmed with Jack (a line added to the note), the payment drops off the to-confirm list.
+const d6 = base(); d6.ownerLoans.ledger[1].note += " Confirmed with Jack (Sam, 2030-12-01).";
+assert.ok(!T.build(d6).missing.some((x) => /confirm with Jack/.test(x.text)));
+
 // Sheet rows: plain cells only, no net or capital total.
 const S = T.sheetRows(R, { at: "Nov 1, 2030", pnl: "2030 P&L" });
 assert.ok(S.rows.every((r) => r.every((c) => typeof c === "number" || typeof c === "string")));
