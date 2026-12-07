@@ -114,6 +114,13 @@
   .ctab td { vertical-align: top; } .ctab td:first-child { font-weight: 600; }
   .cond { font-weight: 600; } .cond.renovated { color: var(--pos); } .cond.asis { color: var(--neg); }
   .total small.under { color: #8FD9B3; } .total small.over { color: #F2A89E; }
+
+/* ui-feel: every tap answers back, and iPhone never zooms into a form */
+button, a, summary, label, select, [role=button] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-bezier(.2,.8,.2,1), opacity 120ms; }
+@media (prefers-reduced-motion: no-preference) { button:not(:disabled):active, a.act:active, a.btn:active, .btn:active, summary:active { transform: scale(.97); } }
+@media (prefers-reduced-motion: reduce) { button:not(:disabled):active, a.act:active, a.btn:active, .btn:active, summary:active { opacity: .7; } }
+@media (max-width: 760px) { input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px !important; } }
 </style>
 </head>
 <body>
@@ -352,5 +359,6 @@
   }
 })();
 </script>
+<script>document.addEventListener("touchstart",function(){},{passive:true});</script>
 </body>
 </html>

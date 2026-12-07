@@ -764,3 +764,10 @@ button.refresh { min-width: 32px; min-height: 32px; }
 .rrow .lasttext:empty { display: none; }
 @media (max-width: 560px) { .rrow:has(.plan) { flex-wrap: wrap; } .rrow:has(.plan) .r { width: 100%; justify-content: flex-end; } }
 .rrow .plan-edit { justify-self: start; min-height: 44px; padding: 10px 8px 10px 0; text-align: left; }
+
+/* ui-feel: every tap answers back, and iPhone never zooms into a form */
+button, a, summary, label, select, [role=button] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-bezier(.2,.8,.2,1), opacity 120ms; }
+@media (prefers-reduced-motion: no-preference) { button:not(:disabled):active, a.act:active, a.btn:active, .btn:active, summary:active { transform: scale(.97); } }
+@media (prefers-reduced-motion: reduce) { button:not(:disabled):active, a.act:active, a.btn:active, .btn:active, summary:active { opacity: .7; } }
+@media (max-width: 760px) { input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px !important; } }

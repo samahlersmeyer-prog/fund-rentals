@@ -95,3 +95,6 @@
 
   window.FundDash = { load: load };
 })();
+
+// iOS Safari only shows :active press states when the page listens for touches.
+document.addEventListener("touchstart", function () {}, { passive: true });
