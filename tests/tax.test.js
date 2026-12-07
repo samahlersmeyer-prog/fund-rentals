@@ -168,4 +168,21 @@ assert.ok(E.indexOf("Context for Derrick:") < E.indexOf("The numbers:") && E.ind
 assert.ok(R7.missing.every((m) => E.slice(E.indexOf("Still coming:")).indexOf(m.text) > 0), "every open item is in Still coming");
 assert.ok(!R7.flips.some((h) => /Old Ave/.test(h.name)), "a rental sale isn't a flip");
 
+// sales(): the P&L's Sales tab, picked by label. Made-up sales only (public repo).
+const SL = T.sales({ url: "u", rows: [
+  ["2026 Property Sales (estimates)"], ["Cash back is NOT the gain."],
+  ["Line", "1 Elm St", "2 Oak Rd", "Source / note"],
+  ["Type", "Rental", "Flip", "note"], ["SALE"], ["Sale price", "$100,000", "$90,000", ""], ["Amount realized", "$95,000", "$85,000"],
+  ["BASIS"], ["Adjusted basis", "$70,000", "$80,000"], ["GAIN"], ["Gain on the sale", "$25,000", "$5,000"],
+  ["  Depreciation recapture (taxed up to 25%)", "$3,000", "$0"], ["  Remaining gain", "$22,000", "$5,000"],
+  ["Each owner's 50% share of gain", "$12,500", "$2,500"], ["Set aside for tax (Sam, ~20%)", "$2,500", "$500"], [],
+  ["CASH"], ["Loan payoff at closing", "$60,000", "$50,000"], ["Cash to Fund per ALTA", "$35,000", "$35,000"], ["Cash received in bank", "$35,000", "$33,000"], [],
+  ["OPEN FOR DERRICK"], ["1", "Elm: depreciation this year."], ["2", "Oak: ordinary vs capital."], ["", ""],
+] });
+assert.strictEqual(SL.list.length, 2, "two sales; the note column isn't one");
+assert.strictEqual(JSON.stringify(SL.list[1]), JSON.stringify({ name: "2 Oak Rd", type: "Flip", price: "$90,000", realized: "$85,000", basis: "$80,000", gain: "$5,000",
+  recapture: "$0", remaining: "$5,000", share: "$2,500", setAside: "$500", payoff: "$50,000", cash: "$33,000" }));
+assert.strictEqual(JSON.stringify(SL.open), JSON.stringify(["Elm: depreciation this year.", "Oak: ordinary vs capital."]));
+assert.strictEqual(T.sales(null).list.length, 0, "no Sales tab, no sales");
+
 console.log("tax tests passed");

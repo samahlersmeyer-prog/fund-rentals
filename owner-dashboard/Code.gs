@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-07f';
+const CODE_VERSION = '2026-12-08a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -4144,6 +4144,17 @@ function readOwnerLoans_(ss) {
  * One entry per matching line of a note, with the home (the block's column) and month it sits in.
  */
 const TAX_NOTE_RE_ = /judgment|moved from general business|kept .*? in general business/i;
+/**
+ * The P&L's "Sales" tab (rows 1-36), as shown in the sheet: row 1 title, row 2 note, row 3 the sales' names, then one
+ * line per row (label in A, one column per sale, a source note last) down to the "Open for Derrick" items.
+ * Read-only: the dashboard draws it as is; Derrick computes the final numbers. Null when the year has no Sales tab.
+ */
+function readSales_(book) {
+  const sh = book.getSheetByName('Sales');
+  if (!sh) return null;
+  return { url: book.getUrl().replace(/\/edit.*$/, '') + '/edit#gid=' + sh.getSheetId(), rows: sh.getRange('A1:H36').getDisplayValues() };
+}
+
 function taxNotes_(book) {
   const out = [];
   book.getSheets().forEach((sh) => {
@@ -4192,6 +4203,7 @@ function getTaxData(year) {
     ownerLoans: T(() => readOwnerLoans_(ss)),
     items: T(() => readTaxItems_(ss, year)),
     pnlNotes: book ? T(() => taxNotes_(book)) : [],
+    sales: book ? T(() => readSales_(book)) : null,
     preparer: T(() => taxPreparer_(ss)),
     // A link to every tab a "still missing" item can point at: the year's P&L tabs and the record tabs.
     links: T(() => {
