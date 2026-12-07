@@ -54,7 +54,9 @@
     if (!d.pnl) need("There's no P&L for " + y + " in the portal's list of P&Ls.", "PNL_PAST in owner-dashboard/Code.gs");
     var thisYear = d.generatedAt ? +String(d.generatedAt).slice(0, 4) : y;
     if (y < thisYear) check("This is a past year. Loan balances, Sam's balance and the deposits on file are today's, not Dec 31, " + y + ".", "");
-    var items = arr(d.items);
+    var items = arr(d.items).filter(function (i) { return i.kind !== "Input"; });
+    out.inputs = arr(d.items).filter(function (i) { return i.kind === "Input"; });
+    out.salesTab = sales(d.sales && !d.sales.error ? d.sales : null);
     var itemsOf = function (kind) { return items.filter(function (i) { return i.kind === kind; }); };
     var noted = function (re) { return itemsOf("Note for Derrick").some(function (i) { return re.test(i.item + " " + i.note); }); };
     var doc = function (name, re) { return itemsOf("Document").some(function (i) { return same(i.item, name) && re.test(i.item + " " + i.note); }); };
@@ -288,6 +290,7 @@
       P.samLoans.newThisYear.forEach(function (l) { put(["New loan " + l.lent, l.amount, pctTxt(l.rate)]); });
       P.samLoans.paid.forEach(function (e) { put([e.date + ", " + e.group, e.amount, e.confirm ? "Confirm with Jack" : e.status, e.note]); });
     }
+    if (P.inputs.length) { head("Inputs"); hdr(["Item", "Owner", "Status", "Value", "Note", "Source"]); P.inputs.forEach(function (i) { put([i.item, i.who || "", i.status, i.value === "" ? "" : i.value, i.note || "", i.link || ""]); }); }
     var groups = {};
     P.items.forEach(function (i) { if (i.kind !== "Note for Derrick") (groups[i.kind] = groups[i.kind] || []).push(i); });
     Object.keys(groups).forEach(function (k) { head(k); groups[k].forEach(function (i) { put([i.item, i.amount == null ? "" : i.amount, i.date || "", i.who || "", i.link || "", i.note || ""]); }); });
@@ -304,7 +307,7 @@
     var cite = function (d) { return d ? d.item + (d.link ? " (" + d.link + ")" : "") : "not added yet"; };
     P.purchases.forEach(function (p) {
       var h = p.hold || {}, notes = String(h.notes || "");
-      // The loan at closing: "loan $97,500" in Notes, else the balance if it's dated the day it was bought.
+      // The loan at closing: "loan $..." in Notes, else the balance if it's dated the day it was bought.
       var lm = /loan[^$.]{0,30}\$([\d,]+(?:\.\d+)?)/i.exec(notes), loan = lm ? +lm[1].replace(/,/g, "") : h.balance != null && h.balanceAsOf === h.acquired ? h.balance : null;
       var fund = notes.replace(/\.\s+(?=[A-Z])/g, ".\u0001").split("\u0001").filter(function (x) { return /paid from|funded|line of credit|that line|transferred|wired|borrowed/i.test(x); });
       var placed = P.items.filter(function (i) { return i.kind === "Placed in service" && same(i.item, p.name); })[0];
@@ -317,7 +320,7 @@
       L.push("- Closing statement: " + cite(docFor(p.name, /purchase|bought|buy/i)));
     });
     var homesAll = P.homes.concat(P.flips);
-    P.sales.forEach(function (s) {
+    (P.salesTab.list.length ? [] : P.sales).forEach(function (s) {
       var h = homesAll.filter(function (x) { return same(x.name, s.name); })[0];
       var gain = h ? total(Object.keys(h.cap).filter(function (l) { return /gain|sale/i.test(l); }).map(function (l) { return h.cap[l]; })) : 0;
       L.push("", "Sale: " + s.name + ", closed " + s.date + " (" + (s.rental ? "a rental" : "a flip") + ")");
@@ -346,28 +349,75 @@
     return L.length ? ["Context for Derrick:"].concat(L) : [];
   }
 
-  /** "Still coming": everything still open on the page's Still missing list. */
-  function stillComing(P) {
-    return P.missing.length ? ["Still coming:"].concat(P.missing.map(function (m) { return "- " + (m.lvl === "check" ? "To check: " : "") + m.text; })) : [];
+  /** Inputs not in yet (Waiting): what "Still coming" lists. Received and N/A are done. */
+  function inputsLeft(P) { return arr(P.inputs).filter(function (i) { return i.status !== "Received" && i.status !== "N/A"; }); }
+  /** "Ready to send" once every Input is Received or N/A, else how many are still coming. */
+  function inputStatus(P) {
+    var n = inputsLeft(P).length, all = arr(P.inputs).length;
+    return { ready: all > 0 && n === 0, left: n, text: !all ? "No inputs listed yet" : n ? n + " item" + (n === 1 ? "" : "s") + " still coming" : "Ready to send" };
+  }
+  function inputValue(i) {
+    var v = i.value;
+    return v === "" || v == null ? "" : typeof v === "number" ? "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(v);
   }
 
-  /** A short plain-text email for Derrick. It only opens in a mail app; an owner reviews it and sends it. */
+  /** "Sales and gains": the Sales tab line by line, with the sheet's own labels and figures. */
+  function salesLines(P) {
+    var S = P.salesTab, B = S.labels, L = [];
+    if (!S.list.length) return L;
+    L.push("Sales and gains (from the Sales tab; estimate — Derrick computes final):");
+    if (S.note) L.push(S.note);
+    var docFor = function (name) { return P.items.filter(function (i) { return i.kind === "Document" && same(i.item, name) && /sale|sold|sell/i.test(i.item + " " + i.note); })[0]; };
+    S.list.forEach(function (s) {
+      L.push("", s.name + (s.type ? ": " + s.type : ""));
+      ["price", "realized", "basis", "gain", "recapture", "remaining", "share", "setAside"].forEach(function (k) { if (B[k] && s[k]) L.push("- " + B[k] + ": " + s[k]); });
+      if (s.payoff || s.cash) L.push("- Cash back (not the gain): " + [B.payoff && s.payoff ? B.payoff + " " + s.payoff : "", B.cash && s.cash ? B.cash + " " + s.cash : ""].filter(Boolean).join("; "));
+      var d = docFor(s.name);
+      if (d) L.push("- Closing statement: " + d.item + (d.link ? " (" + d.link + ")" : ""));
+    });
+    if (S.open.length) { L.push("", "Open for Derrick (Sales tab):"); S.open.forEach(function (t) { L.push("- " + t); }); }
+    return L;
+  }
+
+  /** P&L totals by section: the Ops tab (rentals), the Cap tab, General Business, and any flip on its own. */
+  function totalsLines(P) {
+    var L = ["P&L totals as entered (" + P.through + "):", "Ops tab, rentals:", "- Rent: " + money(P.totals.income)];
+    P.opsLabels.forEach(function (l) { if (P.ops[l]) L.push("- " + l + ": " + money(P.ops[l])); });
+    if (P.totals.deposits) L.push("- Deposits in (out): " + money(P.totals.deposits));
+    var cap = P.capLabels.filter(function (l) { return P.cap[l]; });
+    if (cap.length) { L.push("Cap tab, rentals:"); cap.forEach(function (l) { L.push("- " + l + ": " + money(P.cap[l])); }); }
+    if (P.biz.length) { L.push("General Business:"); P.biz.forEach(function (b) { L.push("- " + b.name + ": " + money(b.amount)); }); }
+    P.flips.forEach(function (h) {
+      L.push("Flip, " + h.name + ":");
+      Object.keys(h.ops).forEach(function (l) { if (h.ops[l]) L.push("- " + l + ": " + money(h.ops[l])); });
+      Object.keys(h.cap).forEach(function (l) { if (h.cap[l]) L.push("- " + l + " (Cap): " + money(h.cap[l])); });
+    });
+    L.push("Loan payments are principal and interest together; the 1098s split them.");
+    return L;
+  }
+
+  /**
+   * The email to Derrick, built fresh from what the page loaded: every figure comes from a sheet cell (or adds cells
+   * up); nothing is typed into this template. It only opens in Gmail; an owner reviews it and sends it.
+   */
   function emailBody(P, links, signer) {
-    var L = [];
-    L.push("Hi Derrick,", "", "Here is The Fund Worldwide, LLC's " + P.year + " organizer for the 1065 and our K-1s. The numbers are our P&L totals as entered; the treatment is your call.");
+    var L = [], add = function (lines) { if (lines.length) { L.push(""); Array.prototype.push.apply(L, lines); } };
+    L.push("Hi Derrick,", "", "Here is The Fund Worldwide, LLC's " + P.year + " package for the 1065 and our K-1s. The numbers are our P&L totals as entered; the treatment is your call.");
     if (links && links.sheet) L.push("", "Organizer (one tab, prints to PDF): " + links.sheet);
     if (links && links.pnl) L.push("Full " + P.year + " P&L: " + links.pnl);
-    var C = context(P);
-    if (C.length) { L.push(""); Array.prototype.push.apply(L, C); }
-    L.push("", "The numbers:");
-    L.push("- Rentals: rent " + money(P.totals.income) + "; loan payments " + money(P.totals.loans) + " (principal + interest); other costs " + money(P.totals.other));
-    P.sales.forEach(function (s) { L.push("- Sold " + s.name + " on " + s.date + (s.price ? " for " + money(s.price) : "")); });
-    P.purchases.forEach(function (p) { L.push("- Bought " + p.name + (p.date ? " on " + p.date : "")); });
-    if (P.samLoans) L.push("- Interest the Fund paid Sam: " + money(P.samLoans.interestPaid) + " (" + P.samLoans.groups.filter(function (g) { return g.count; }).map(function (g) { return money(g.paid) + " on the " + g.group; }).join(", ") + "); principal owed to him " + money(P.samLoans.principal));
-    if (P.cash) L.push("- Bank balance Dec 31: " + money(P.cash.amount));
-    P.items.filter(function (i) { return i.kind === "Debt forgiven"; }).forEach(function (i) { L.push("- " + (i.kind === "Debt forgiven" ? "Debt forgiven: " : "") + i.item + (i.amount != null ? " (" + money(i.amount) + ")" : "") + (i.note ? ". " + i.note : "")); });
-    var open = stillComing(P);
-    if (open.length) { L.push(""); Array.prototype.push.apply(L, open); }
+    add(totalsLines(P));
+    add(salesLines(P));
+    add(context(P));
+    var other = [];
+    if (P.cash) other.push("- Bank balance Dec 31 (Owner Balances): " + money(P.cash.amount));
+    P.items.filter(function (i) { return i.kind === "Debt forgiven"; }).forEach(function (i) { other.push("- Debt forgiven: " + i.item + (i.amount != null ? " (" + money(i.amount) + ")" : "") + (i.note ? ". " + i.note : "")); });
+    if (other.length) add(["Also:"].concat(other));
+    var done = arr(P.inputs).filter(function (i) { return i.status === "Received" || i.status === "N/A"; });
+    if (done.length) add(["Inputs in:"].concat(done.map(function (i) {
+      return "- " + i.item + ": " + (i.status === "N/A" ? "not applicable" : inputValue(i) || "received") + (i.note ? " (" + i.note + ")" : "") + (i.link ? " " + i.link : "");
+    })));
+    var left = inputsLeft(P);
+    if (left.length) add(["Still coming:"].concat(left.map(function (i) { return "- " + i.item + (i.who ? " (" + i.who + ")" : "") + (i.note ? ": " + i.note : ""); })));
     L.push("", "Thanks,", signer || "Sam");
     return L.join("\n");
   }
@@ -388,8 +438,10 @@
     rows.forEach(function (r, i) { if (/^open for derrick/i.test(String(r[0]).trim())) at = i; });
     if (at >= 0) rows.slice(at + 1).forEach(function (r) { var t = String(r[1] || "").trim(); if (t) open.push(t); });
     var cell = function (k, i) { var r = got[k]; return r ? String(r[i] || "").trim() : ""; };
+    var labels = {}; Object.keys(L).forEach(function (k) { if (got[k]) labels[k] = String(got[k][0]).trim(); });
+    if (!labels.cash) labels.cash = labels.cashAlt;
     return {
-      title: String((rows[0] || [])[0] || ""), note: String((rows[1] || [])[0] || ""), url: raw && raw.url || "", open: open,
+      title: String((rows[0] || [])[0] || ""), note: String((rows[1] || [])[0] || ""), url: raw && raw.url || "", open: open, labels: labels,
       list: cols.map(function (i) {
         var o = { name: String(head[i]).trim() };
         Object.keys(L).forEach(function (k) { o[k] = cell(k, i); });
@@ -400,7 +452,7 @@
     };
   }
 
-  var api = { sales: sales, build: build, sheetRows: sheetRows, emailBody: emailBody, context: context, key: key, same: same, yearEnd: yearEnd, PARTNERS: PARTNERS };
+  var api = { sales: sales, inputStatus: inputStatus, inputsLeft: inputsLeft, build: build, sheetRows: sheetRows, emailBody: emailBody, context: context, key: key, same: same, yearEnd: yearEnd, PARTNERS: PARTNERS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FundTax = api;
 })(this);

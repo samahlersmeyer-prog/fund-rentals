@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08a';
+const CODE_VERSION = '2026-12-08b';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -4079,7 +4079,10 @@ function rate_(x) {
 // placed-in-service dates, debt forgiven, documents). The page works out the totals and the "still missing" list
 // (dashboard/tax.js); this only reads. Nothing is sent: the page opens an email for an owner to review.
 const TAX_TAB = 'Owner Tax Items';
-const TAX_HEAD = ['Year', 'Kind', 'Item', 'Amount', 'Date', 'Who', 'Link', 'Note', 'Added by', 'Added on'];
+const TAX_HEAD = ['Year', 'Kind', 'Item', 'Amount', 'Date', 'Who', 'Link', 'Note', 'Added by', 'Added on', 'Status'];
+// Inputs for Derrick's email are rows of kind "Input": Item, Who = owner (Sam/Jack/Bank/Derrick), Amount = value,
+// Note, Link = source, Status = Waiting/Received/N/A. They're kept apart from the "Added by hand" kinds above.
+const TAX_INPUT = 'Input', TAX_STATUS = ['Waiting', 'Received', 'N/A'], TAX_OWNERS = ['Sam', 'Jack', 'Bank', 'Derrick'];
 const TAX_KINDS = ['Owner-paid expense', 'Contractor (1099)', 'Placed in service', 'Contribution', 'Distribution', 'Debt forgiven', 'Document', 'Note for Derrick'];
 ROW_KEYS[TAX_TAB] = [1, 3, 10]; // Year, Item, Added on
 
@@ -4098,19 +4101,94 @@ function taxSheet_(ss) {
     sh = ss.insertSheet(TAX_TAB);
     sh.appendRow(TAX_HEAD);
     sh.setFrozenRows(1);
-    sh.getRange('B2:B').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(TAX_KINDS, true).build());
   }
   return sh;
+}
+
+/** The Status column and drop-downs for Input rows, on a tab made before Inputs existed. Safe to run again. */
+function taxCols_(sh) {
+  if (sh.getMaxColumns() < TAX_HEAD.length) sh.insertColumnsAfter(sh.getMaxColumns(), TAX_HEAD.length - sh.getMaxColumns());
+  if (String(sh.getRange(1, TAX_HEAD.length).getValue()).trim() !== 'Status') sh.getRange(1, TAX_HEAD.length).setValue('Status');
+  const list = (l) => SpreadsheetApp.newDataValidation().requireValueInList(l, true).setAllowInvalid(true).build();
+  sh.getRange('B2:B').setDataValidation(list(TAX_KINDS.concat(TAX_INPUT)));
+  sh.getRange(2, TAX_HEAD.length, Math.max(1, sh.getMaxRows() - 1), 1).setDataValidation(list(TAX_STATUS));
+}
+
+/**
+ * The 2026 Inputs checklist, added once (a script property remembers, so deleted rows stay deleted). One Dec 31
+ * statement + 1098 row per Bippus loan on Owner Properties and per home sold this year (the Sales tab's columns).
+ */
+function seedTaxInputs_(ss, year, book) {
+  if (year !== 2026) return;
+  const props = PropertiesService.getScriptProperties(), key = 'TAX_INPUTS_SEEDED_' + year;
+  if (props.getProperty(key)) return;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    if (props.getProperty(key)) return;
+    const sh = taxSheet_(ss);
+    taxCols_(sh);
+    if (readTaxItems_(ss, year).some((x) => x.kind === TAX_INPUT)) { props.setProperty(key, 'yes'); return; }
+    const loans = (readHoldings_(ss).rows || []).filter((h) => /bippus/i.test(h.lender)).map((h) => h.name);
+    const S = book ? readSales_(book) : null, head = S ? S.rows[2] || [] : [];
+    const L = readOwnerLoans_(ss), rates = [];
+    ((L && L.loans) || []).forEach((l) => { const r = l.rate == null ? '' : Math.round(l.rate * 10000) / 100 + '%'; if (r && rates.indexOf(r) < 0) rates.push(r); });
+    const sold = head.slice(1).map((c) => String(c).trim()).filter((c) => c && !/source|note/i.test(c));
+    const rows = [
+      ['Dec 31 Bippus checking balance', 'Bank'],
+    ].concat(loans.map((n) => ['Dec 31 statement + 1098: ' + n + ' (Bippus)', 'Bank']),
+      sold.map((n) => ['Dec 31 statement + 1098: ' + n + ' (Bippus, sold this year)', 'Bank']),
+      rates.map((r) => ["Dec 31 balance: Sam's " + r + ' loans', 'Sam']), [
+      ["Dec 31 balance: Lowe's card", 'Bank'],
+      ['Butt Rd roof holdback: spent vs refunded', 'Sam'],
+      ['Bippus Dec 2025 add-on (the Butt Rd loan): what it was', 'Bank'],
+      ['Oakdale deposit taken off the books in May: returned or kept', 'Sam'],
+      ['2026 bill-back reimbursement total', 'Sam'],
+      ['First Merchants: how to treat it', 'Jack'],
+      ['Owner-paid expenses: Sam', 'Sam'],
+      ['Owner-paid expenses: Jack', 'Jack'],
+      ['1099 list (contractors paid for work)', 'Sam'],
+      ['Confirm no 2026 debt forgiveness', 'Sam'],
+      ['Other contributions or distributions', 'Sam'],
+    ]).map((x) => [year, TAX_INPUT, "'" + x[0], '', '', x[1], '', '', 'Seed', ymd_(new Date()), 'Waiting']);
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, TAX_HEAD.length).setValues(rows);
+    props.setProperty(key, 'yes');
+  } finally { lock.releaseLock(); }
+}
+
+/** Saves one Input row from the Taxes tab: status, value, note, source link. Nothing else in the row changes. */
+function setTaxInput(x) {
+  requireOwner_();
+  x = x || {};
+  if (TAX_STATUS.indexOf(x.status) < 0) throw new Error('Pick Waiting, Received or N/A.');
+  const safe = (t) => String(t == null ? '' : t).replace(/^[=+@-]/, "'$&"); // typed text never runs as a formula
+  const raw = String(x.value == null ? '' : x.value).trim().slice(0, 300);
+  const value = /^-?\$?[\d,]+(\.\d+)?$/.test(raw) ? num_(raw) : safe(raw);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = taxSheet_(pnl_());
+    taxCols_(sh);
+    const row = checkRow_(sh, TAX_TAB, x.ref, 'That input is gone. Refresh the page.');
+    if (String(sh.getRange(row, 2).getValue()) !== TAX_INPUT) throw new Error('That row isn\'t an Input. Refresh the page.');
+    sh.getRange(row, 4).setValue(value);
+    if (x.note != null) sh.getRange(row, 8).setValue(safe(String(x.note).slice(0, 500)));
+    if (x.link != null) sh.getRange(row, 7).setValue(/^https?:\/\//i.test(String(x.link)) ? String(x.link).slice(0, 500) : '');
+    sh.getRange(row, TAX_HEAD.length).setValue(x.status);
+  } finally { lock.releaseLock(); }
+  return true;
 }
 
 function readTaxItems_(ss, year) {
   const sh = ss.getSheetByName(TAX_TAB);
   if (!sh || sh.getLastRow() < 2) return [];
-  const v = sh.getRange(2, 1, sh.getLastRow() - 1, TAX_HEAD.length).getValues();
+  const v = sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(TAX_HEAD.length, sh.getMaxColumns())).getValues();
   return v.map((r, i) => ({
     ref: rowRef_(TAX_TAB, i + 2, r), year: Number(r[0]) || 0, kind: String(r[1] || ''), item: String(r[2] || '').trim(),
     amount: r[3] === '' ? null : num_(r[3]), date: cellDate_(r[4]), who: String(r[5] || ''), link: String(r[6] || ''),
     note: String(r[7] || ''), by: String(r[8] || ''),
+    // Inputs: the value as typed (a number or words like "refunded"), and Waiting / Received / N/A.
+    value: r[3] instanceof Date ? ymd_(r[3]) : r[3] === '' ? '' : r[3], status: String(r[10] || '').trim() || (String(r[1]) === TAX_INPUT ? 'Waiting' : ''),
   })).filter((x) => x.item && x.year === Number(year)).map((x) => Object.assign(x, { link: /^https?:\/\//i.test(x.link) ? x.link : '' }));
 }
 
@@ -4189,7 +4267,9 @@ function getTaxData(year) {
   const ss = pnl_(), book = books[year];
   const T = (f) => { try { return f(); } catch (e) { return { error: String(e && e.message ? e.message : e) }; } };
   const tab = book && book.getSheetByName('Tax package ' + year);
+  const seeded = T(() => seedTaxInputs_(ss, year, book)); // once: the 2026 Inputs checklist
   return {
+    seedError: seeded && seeded.error || '',
     year: year, years: years, kinds: TAX_KINDS, generatedAt: new Date().toISOString(),
     pnl: book ? { name: book.getName(), url: book.getUrl(), id: book.getId(), packageGid: tab ? tab.getSheetId() : null } : null,
     blocks: book ? T(() => pnlBlocks_(book.getSheets(), true)) : [],
