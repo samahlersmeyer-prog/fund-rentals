@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-06e';
+const CODE_VERSION = '2026-12-07a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -225,6 +225,10 @@ const OWNER_ACTIONS = {
   marketSave: () => marketSave,
   marketStar: () => marketStar,
   getHealth: () => getHealth,
+  getTaxData: () => getTaxData,
+  addTaxItem: () => addTaxItem,
+  removeTaxItem: () => removeTaxItem,
+  saveTaxPackage: () => saveTaxPackage,
   refreshHomeComps: () => refreshHomeComps,
 };
 
@@ -609,28 +613,35 @@ function ownRents_() {
 // ---------- past years (every P&L: 2023's one-tab layout, 2024's Operations/Capital, 2025 on Ops/Cap) ----------
 const PNL_OPS_TABS_ = /^(ops|operations|all data overview)$/i, PNL_CAP_TABS_ = /^(cap|capital)$/i;
 
-/** Every month-by-property block on a P&L's operating and capital tabs: a label above a Jan…Dec column, with a Totals column. */
-function pnlBlocks_(sheets) {
+/**
+ * Every month-by-property block on a P&L's operating and capital tabs: a label above a Jan…Dec column, with a Totals column.
+ * `detail` (the tax package) also reads the Gen Biz tab and keeps any words typed where a number belongs ("SOLD HERE NEED NUMBER").
+ */
+function pnlBlocks_(sheets, detail) {
   const out = [];
   sheets.forEach((sh) => {
-    const name = sh.getName(), cap = PNL_CAP_TABS_.test(name);
-    if (!cap && !PNL_OPS_TABS_.test(name)) return;
+    const name = sh.getName(), cap = PNL_CAP_TABS_.test(name), biz = !!detail && /^gen(eral)?\s*bus|^gen\s*biz/i.test(name);
+    if (!cap && !biz && !PNL_OPS_TABS_.test(name)) return;
     const v = sh.getDataRange().getValues();
     for (let r = 0; r + 1 < v.length; r++) {
       for (let c = 0; c < v[r].length; c++) {
-        const label = String(v[r][c]).trim();
+        const label = String(v[r][c]).trim() || (biz ? 'General Business detail' : '');
         if (!label || String(v[r + 1][c]).trim() !== 'Jan') continue;
         const t = v[r].findIndex((x, k) => k > c && /^totals?$/i.test(String(x).trim()));
         const props = [];
         for (let k = c + 1; k < (t > 0 ? t : v[r].length); k++) if (String(v[r][k]).trim()) props.push({ name: String(v[r][k]).trim(), col: k, months: MONTHS.map(() => 0) });
-        const months = MONTHS.map(() => 0);
+        const months = MONTHS.map(() => 0), flags = [];
         for (let rr = r + 1; rr < Math.min(v.length, r + 14); rr++) {
           const m = MONTHS.indexOf(String(v[rr][c]).trim().slice(0, 3));
           if (m < 0) continue;
-          props.forEach((p) => { p.months[m] = num_(v[rr][p.col]); });
+          props.forEach((p) => {
+            p.months[m] = num_(v[rr][p.col]);
+            const x = v[rr][p.col];
+            if (detail && typeof x === 'string' && /[a-z]/i.test(x)) flags.push({ prop: p.name, month: MONTHS[m], text: x.trim(), cell: name + '!' + colLetter_(p.col + 1) + (rr + 1) });
+          });
           months[m] = t > 0 ? num_(v[rr][t]) : props.reduce((a, p) => a + p.months[m], 0);
         }
-        out.push({ label: label, cap: cap, months: months, props: props });
+        out.push(detail ? { label: label, tab: name, cap: cap, biz: biz, months: months, props: props, totals: t > 0, flags: flags } : { label: label, cap: cap, months: months, props: props });
       }
     }
   });
@@ -1380,7 +1391,7 @@ function readBalances_(ss) {
 
 // ---------- work in progress (the "Owner Projects" tab) ----------
 
-function readProjects_(ss) {
+function readProjects_(ss, all) {
   const sh = ss.getSheetByName('Owner Projects');
   if (!sh || sh.getLastRow() < 2) return [];
   const tz = Session.getScriptTimeZone();
@@ -1400,7 +1411,7 @@ function readProjects_(ss) {
     invested: num_(get(r, 'total invested')),
     done: get(r, 'done') === true,
     notes: String(get(r, 'notes') || ''),
-  })).filter((p) => p.name && !p.done);
+  })).filter((p) => p.name && (all || !p.done));
 }
 
 /** Checks Done on a project in the "Owner Projects" tab (it closed), so it drops off Work in progress. */
@@ -1851,7 +1862,7 @@ function dealsBook_(tab) {
 // copied over from the P&L the first time it's asked for (dealsBook_ does the move).
 const RECORD_TABS = [TODO_TAB, BALANCE_TAB, TENANT_TAB, RENTAL_NOTES_TAB, OWNER_TEAM_TAB, RENT_TAB, PLAN_TAB, INBOX_TAB,
   'Owner Projects', 'Owner Contacts', 'Owner Contact Log', 'Owner Utility Accounts', 'Owner Utility Bills',
-  'Owner Text Log', 'Owner Properties'];
+  'Owner Text Log', 'Owner Properties', 'Owner Tax Items'];
 // Owner Balance Sheet stays in the P&L for now: its formulas point at the hand-kept Owner Loans tab there.
 
 /** The P&L, except that the record tabs above are read and written in the all-years sheet. */
@@ -2721,7 +2732,7 @@ function rentcastValue_(g, facts) {
 const CONTACTS_TAB = 'Owner Contacts';
 const CONTACTS_HEAD = ['ID', 'Name', 'Type', 'Stage', 'Phone', 'Email', 'Property', 'Next follow-up', 'Tags', 'Notes', 'Source', 'Created', 'Updated', 'Showing'];
 // Prospect = someone applying for a rental (shown on the Tenants tab). The rest are deal people (shown on the Deals tab).
-const CONTACT_TYPES = ['Prospect', 'Agent', 'Wholesaler', 'Seller', 'Lender', 'Contractor', 'Vendor', 'Other'];
+const CONTACT_TYPES = ['Prospect', 'Agent', 'Wholesaler', 'Seller', 'Lender', 'Contractor', 'Vendor', 'Accountant', 'Other'];
 const PROSPECT_STAGES = ['New', 'Contacted', 'Showing set', 'Applied', 'Approved', 'Leased', 'Lost'];
 const LOG_TAB = 'Owner Contact Log';
 const LOG_HEAD = ['When', 'Contact ID', 'Name', 'Kind', 'Note', 'By'];
@@ -4009,6 +4020,171 @@ function rate_(x) {
   return /%/.test(String(x)) || r > 1 ? r / 100 : r;
 }
 
+
+// ---------- Year-end tax package for Derrick (the dashboard's Taxes tab) ----------
+// Gathers what Derrick has asked for each year to do the 1065 and K-1s: the year's P&L by home (Ops, Cap, Gen Biz),
+// sales and purchases, loans and year-end balances, Sam's loans and the interest the Fund paid him, deposits held,
+// and anything entered by hand on the Owner Tax Items tab (owner-paid phone/Wi-Fi/mileage, 1099 contractors,
+// placed-in-service dates, debt forgiven, documents). The page works out the totals and the "still missing" list
+// (dashboard/tax.js); this only reads. Nothing is sent: the page opens an email for an owner to review.
+const TAX_TAB = 'Owner Tax Items';
+const TAX_HEAD = ['Year', 'Kind', 'Item', 'Amount', 'Date', 'Who', 'Link', 'Note', 'Added by', 'Added on'];
+const TAX_KINDS = ['Owner-paid expense', 'Contractor (1099)', 'Placed in service', 'Contribution', 'Distribution', 'Debt forgiven', 'Document', 'Note for Derrick'];
+ROW_KEYS[TAX_TAB] = [1, 3, 10]; // Year, Item, Added on
+
+/** Every year's P&L we can open, by year. */
+function taxBooks_() {
+  const out = {};
+  CONFIG.PNL_PAST.concat([CONFIG.PNL_SHEET_ID]).forEach((id) => {
+    try { const ss = openBook_(id), y = Number((/\b(20\d\d)\b/.exec(ss.getName()) || [])[1]); if (y) out[y] = ss; } catch (e) { /* listed in Connections */ }
+  });
+  return out;
+}
+
+function taxSheet_(ss) {
+  let sh = ss.getSheetByName(TAX_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(TAX_TAB);
+    sh.appendRow(TAX_HEAD);
+    sh.setFrozenRows(1);
+    sh.getRange('B2:B').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(TAX_KINDS, true).build());
+  }
+  return sh;
+}
+
+function readTaxItems_(ss, year) {
+  const sh = ss.getSheetByName(TAX_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const v = sh.getRange(2, 1, sh.getLastRow() - 1, TAX_HEAD.length).getValues();
+  return v.map((r, i) => ({
+    ref: rowRef_(TAX_TAB, i + 2, r), year: Number(r[0]) || 0, kind: String(r[1] || ''), item: String(r[2] || '').trim(),
+    amount: r[3] === '' ? null : num_(r[3]), date: cellDate_(r[4]), who: String(r[5] || ''), link: String(r[6] || ''),
+    note: String(r[7] || ''), by: String(r[8] || ''),
+  })).filter((x) => x.item && x.year === Number(year));
+}
+
+/** The Owner Loans tab (Sam's loans to the Fund): each loan, and the interest ledger (accrued and paid, by date). */
+function readOwnerLoans_(ss) {
+  const sh = ss.getSheetByName('Owner Loans');
+  if (!sh) return null;
+  const v = sh.getDataRange().getValues();
+  const day = (x) => { if (x instanceof Date) return ymd_(x); const d = new Date(String(x || '')); return isNaN(d) ? String(x || '') : ymd_(d); };
+  const at = (first, second) => v.findIndex((r) => String(r[0]).trim() === first && String(r[1]).trim() === second);
+  const out = { loans: [], ledger: [], url: sh.getParent().getUrl().replace(/\/edit.*$/, '') + '/edit#gid=' + sh.getSheetId() };
+  let r = at('Loan', 'Date lent');
+  if (r >= 0) for (r++; r < v.length && String(v[r][0]).trim() && !/^total$/i.test(String(v[r][0]).trim()); r++) {
+    out.loans.push({ loan: String(v[r][0]).trim(), lent: day(v[r][1]), amount: num_(v[r][2]), rate: rate_(v[r][3]), balance: num_(v[r][5]) });
+  }
+  r = at('Date', 'Rate group');
+  if (r >= 0) for (r++; r < v.length && String(v[r][0]).trim(); r++) {
+    out.ledger.push({ date: day(v[r][0]), group: String(v[r][1]).trim(), entry: String(v[r][2]).trim(), amount: num_(v[r][3]), status: String(v[r][4]).trim(), note: String(v[r][5] || '').trim() });
+  }
+  return out;
+}
+
+/** Derrick's email: the TAX_PREPARER_EMAIL script property, else the first People contact typed Accountant. */
+function taxPreparer_(ss) {
+  const p = prop_('TAX_PREPARER_EMAIL');
+  if (p) return { name: 'Derrick', email: p };
+  const c = readContacts_(ss).filter((x) => x.type === 'Accountant' && x.email)[0];
+  return c ? { name: c.name.split(' ')[0], email: c.email } : null;
+}
+
+function getTaxData(year) {
+  requireOwner_();
+  const books = taxBooks_(), years = Object.keys(books).map(Number).sort();
+  year = Number(year) || years[years.length - 1];
+  const ss = pnl_(), book = books[year];
+  const T = (f) => { try { return f(); } catch (e) { return { error: String(e && e.message ? e.message : e) }; } };
+  const tab = book && book.getSheetByName('Tax package ' + year);
+  return {
+    year: year, years: years, kinds: TAX_KINDS, generatedAt: new Date().toISOString(),
+    pnl: book ? { name: book.getName(), url: book.getUrl(), id: book.getId(), packageGid: tab ? tab.getSheetId() : null } : null,
+    blocks: book ? T(() => pnlBlocks_(book.getSheets(), true)) : [],
+    allocate: book ? T(() => readToAllocate_(book).length) : 0,
+    holdings: T(() => readHoldings_(ss).rows),
+    balanceSheet: T(() => readBalanceSheet_(ss).rows),
+    cash: T(() => readBalances_(ss)),
+    projects: T(() => readProjects_(ss, true)),
+    // Fund homes only: Highgate (Sam's dad's) is in Owner Tenants but its deposits aren't the Fund's.
+    tenants: T(() => { const ids = (readListings_(ss).units || []).map((u) => u.id); return readTenants_(ss, []).filter((t) => !ids.length || ids.indexOf(t.unitId) >= 0).map((t) => ({ unit: t.unit, name: t.name, deposit: t.deposit })); }),
+    ownerLoans: T(() => readOwnerLoans_(ss)),
+    items: T(() => readTaxItems_(ss, year)),
+    preparer: T(() => taxPreparer_(ss)),
+    team: T(() => readOwnerTeam_(ss).map((m) => ({ name: m.name, email: m.email }))),
+  };
+}
+
+function addTaxItem(x) {
+  const email = requireOwner_();
+  x = x || {};
+  const year = Number(x.year), item = String(x.item || '').trim().slice(0, 300);
+  if (!(year >= 2020 && year <= 2100)) throw new Error('Pick a tax year.');
+  if (TAX_KINDS.indexOf(x.kind) < 0) throw new Error('Pick what kind of item this is.');
+  if (!item) throw new Error('Say what it is.');
+  const amount = x.amount === '' || x.amount == null ? '' : num_(x.amount);
+  const link = /^https?:\/\//i.test(String(x.link || '')) ? String(x.link).slice(0, 500) : '';
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(x.date || '')) ? "'" + x.date : '';
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    taxSheet_(pnl_()).appendRow([year, x.kind, item, amount, date, String(x.who || '').slice(0, 60), link, String(x.note || '').slice(0, 500), ownerName_(email), ymd_(new Date())]);
+  } finally { lock.releaseLock(); }
+  return true;
+}
+
+function removeTaxItem(ref) {
+  requireOwner_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = taxSheet_(pnl_());
+    sh.deleteRow(checkRow_(sh, TAX_TAB, ref, 'That item is gone. Refresh the page.'));
+  } finally { lock.releaseLock(); }
+  return true;
+}
+
+/**
+ * Writes the package the page built into a "Tax package YEAR" tab of that year's P&L, so Derrick gets it with the
+ * P&L (File → Download → Excel) and it prints as one PDF. rows: [[cell, …], …]; heads: row numbers to bold.
+ */
+function saveTaxPackage(year, rows, heads) {
+  requireOwner_();
+  const book = taxBooks_()[Number(year)];
+  if (!book) throw new Error('No P&L found for ' + year + '.');
+  if (!Array.isArray(rows) || !rows.length || rows.length > 3000) throw new Error('Nothing to save.');
+  const width = Math.min(30, Math.max.apply(null, rows.map((r) => (Array.isArray(r) ? r.length : 0))));
+  const grid = rows.map((r) => {
+    const out = [];
+    for (let c = 0; c < width; c++) {
+      const x = Array.isArray(r) ? r[c] : '';
+      out.push(typeof x === 'number' && isFinite(x) ? x : String(x == null ? '' : x).slice(0, 1000).replace(/^[=+@-]/, "'$&")); // never a formula
+    }
+    return out;
+  });
+  const name = 'Tax package ' + Number(year);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let sh;
+  try {
+    sh = book.getSheetByName(name) || book.insertSheet(name);
+    sh.clear();
+    if (sh.getMaxColumns() < width) sh.insertColumnsAfter(sh.getMaxColumns(), width - sh.getMaxColumns());
+    const rng = sh.getRange(1, 1, grid.length, width);
+    rng.setValues(grid).setNumberFormat('$#,##0.00;($#,##0.00)').setFontFamily('Arial').setFontSize(10).setVerticalAlignment('top');
+    (heads || []).forEach((h) => { const n = Number(h); if (n >= 1 && n <= grid.length) sh.getRange(n, 1, 1, width).setFontWeight('bold'); });
+    sh.getRange(1, 1).setFontSize(14);
+    sh.setColumnWidth(1, 260);
+    if (width > 1) sh.setColumnWidths(2, width - 1, 110);
+  } finally { lock.releaseLock(); }
+  const base = book.getUrl().replace(/\/edit.*$/, '');
+  return {
+    url: base + '/edit#gid=' + sh.getSheetId(),
+    pdf: base + '/export?format=pdf&gid=' + sh.getSheetId() + '&portrait=false&fitw=true&gridlines=false&sheetnames=false&printtitle=false',
+    xlsx: base + '/export?format=xlsx',
+    gid: sh.getSheetId(),
+  };
+}
 
 // ---------- Today's value of each home ----------
 // The dashboard estimates each single-family home's value the way its appraiser check does for flips (Owner Properties
