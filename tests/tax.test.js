@@ -145,4 +145,27 @@ assert.ok(S.rows.every((r) => r.every((c) => typeof c === "number" || typeof c =
 assert.ok(!S.rows.some((r) => /Net before depreciation|Capital \(rehab/.test(r[0] || "")));
 assert.strictEqual(S.rows.filter((r) => r[0] === "Total")[0][1], 23500);
 
+// "Context for Derrick" in the email: purchase funding from Notes, each sale's costs and net, Sam's interest,
+// P&L cell notes, Notes for Derrick verbatim, then everything still open.
+const d7 = base();
+d7.holdings[1].cashIn = 32000; d7.holdings[1].balanceAsOf = "2030-01-15";
+d7.holdings[1].notes = "Bought Jan 15 for $120,000. Bank B loan $90,000 at closing. Cash in paid from the Oak St line of credit, wired 1/14. Value is a guess.";
+d7.projects.push({ name: "9 Old Ave (rental sale)", close: "2030-06-01", price: 200000, payoff: 150000, done: true, costs: [{ label: "Seller concessions", amount: 3000 }, { label: "Tax proration", amount: 1234.5 }] });
+d7.items.push({ kind: "Note for Derrick", item: "Elm Ave sat empty from May", note: "(not sold)" });
+d7.pnlNotes = [{ cell: "Ops!C9", home: "Oak St", month: "Mar", text: "$500 judgment collection. Moved from General Business 12/1 (Sam)." }];
+const R7 = T.build(d7), C = T.context(R7).join("\n"), E = T.emailBody(R7, {}, "Sam");
+assert.ok(/Purchase: Pine Rd, closed 2030-01-15[\s\S]*Loan: \$90,000\.00 \(Bank B\)/.test(C), C);
+assert.ok(/How the cash was funded: Cash in paid from the Oak St line of credit, wired 1\/14\./.test(C), "funding sentence only");
+assert.ok(!/Value is a guess/.test(C));
+assert.ok(/Placed in service: Mar 2030 \(first rent on the P&L\)/.test(C));
+assert.ok(/Sale: 9 Old Ave \(rental sale\), closed 2030-06-01 \(a rental\)/.test(C) && /Sale: 7 Flip Ln \(flip\).*\(a flip\)/.test(C));
+assert.ok(/- Tax proration: \$1,234\.50\n- Loan payoff: \$150,000\.00\n- Net to the Fund: \$45,765\.50/.test(C), "every cost column, then net");
+assert.ok(/is net cash to the Fund, not the gain/.test(C));
+assert.ok(/Open, to confirm with Jack: 2030-02-05/.test(C));
+assert.ok(/- Ops!C9 \(Oak St, Mar\): \$500 judgment collection\./.test(C));
+assert.ok(/- Elm Ave sat empty from May \(not sold\)/.test(C));
+assert.ok(E.indexOf("Context for Derrick:") < E.indexOf("The numbers:") && E.indexOf("The numbers:") < E.indexOf("Still coming:"), "context above the numbers");
+assert.ok(R7.missing.every((m) => E.slice(E.indexOf("Still coming:")).indexOf(m.text) > 0), "every open item is in Still coming");
+assert.ok(!R7.flips.some((h) => /Old Ave/.test(h.name)), "a rental sale isn't a flip");
+
 console.log("tax tests passed");

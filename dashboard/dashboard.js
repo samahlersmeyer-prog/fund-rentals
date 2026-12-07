@@ -1671,7 +1671,8 @@
       var ageH = last.when ? Math.max(0, Math.round((Date.now() - new Date(last.when)) / 36e5)) : 0;
       add(ageH >= 24 ? 0 : 1, "New Zillow lead", c.name + (c.property ? " · " + c.property : ""),
         [esc(String(last.note || "").slice(0, 180)), ageH < 1 ? "just now" : ageH < 24 ? ageH + "h ago" : Math.round(ageH / 24) + "d ago"],
-        '<button type="button" class="act primary" data-person="c:' + esc(c.id) + '">Open</button>', { order: -ageH, html: true });
+        '<button type="button" class="act primary" data-person="c:' + esc(c.id) + '">Open</button>' + (c.email ? '<a class="act" href="' + esc(rentedReply(c)) + '">Reply: it\'s rented</a>' : "") +
+        '<button type="button" class="act" data-lead-done="' + esc(c.id) + '">Handled</button>', { order: -ageH, html: true });
     });
 
     // Follow-ups on deal contacts (applicants go through Zillow now)
@@ -2565,7 +2566,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-07d"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-07e"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -2811,6 +2812,18 @@
       if (TAX.want && TAX.want !== r.year) { var w = TAX.want; TAX.want = 0; loadTax(w); } else TAX.want = 0;
     }).withFailureHandler(function (e) { TAX.loading = false; TAX.want = 0; TAX.err = errText(e); drawTax(); }).getTaxData(year || TAX.year || 0);
   }
+  // Derrick's email: who it goes to, and the plain-text body (also shown in the preview box to copy).
+  function taxMail() {
+    var D = TAX.data, who = {}; try { who = JSON.parse(localStorage.getItem("fundOwnerWho")) || {}; } catch (x) {}
+    var mine = String(who.email || "").toLowerCase();
+    var meRow = (D.team || []).filter(function (m) { return m.email === mine; })[0];
+    return {
+      to: D.preparer && D.preparer.email || "",
+      cc: (D.team || []).filter(function (m) { return m.email && m.email !== mine; }).map(function (m) { return m.email; }),
+      subject: TAX.year + " The Fund Worldwide, LLC: organizer for the 1065 and K-1s",
+      body: window.FundTax.emailBody(TAX.pkg, { sheet: TAX.saved ? TAX.saved.url : "", pnl: D.pnl && D.pnl.url }, meRow ? meRow.name.split(" ")[0] : (String(who.name || "").split(" ")[0] || "Sam")),
+    };
+  }
   function drawTax() { var el = $("taxCard"); if (el) el.outerHTML = taxCard(); }
   // A sheet tab's link ("Ops", "Cap", "Owner Properties"…), optionally to one cell. Older P&Ls name tabs differently.
   function taxSheet(name, cell) {
@@ -2887,6 +2900,10 @@
       '<button type="button" class="act" data-tax-email>Email Derrick</button>' +
       '<button type="button" class="act" data-tax-reload>Refresh</button></div>' +
       '<p class="m">Email Derrick opens a draft in your mail app; you review and send it.</p></section>';
+    var mail = taxMail();
+    h += '<section class="card" id="taxPreview"><div class="today-head"><div><h2>The email to Derrick</h2><p class="sub">What Email Derrick puts in the draft: context first, then the numbers and what\'s still coming. Plain text, so it pastes straight into Gmail.</p></div>' +
+      '<button type="button" class="act" data-tax-copy>Copy</button></div>' +
+      '<textarea id="taxPreviewText" class="tax-preview" readonly rows="16" aria-label="Email to Derrick">' + esc(mail.body) + "</textarea></section>";
 
     h += '<section class="card" id="taxMissing"><h2>Still missing or to check</h2><p class="sub">Tap Fix to take care of it here. Things that live in the P&amp;L itself open the sheet at the right spot.</p>' + (P.missing.length ? '<ul class="notes tax-missing">' + P.missing.map(function (m, i) {
       var g = m.go || {}, canFix = g.fix || g.add, u = g.sheet ? taxSheet(g.sheet, g.cell) : "";
@@ -2999,16 +3016,17 @@
       return;
     }
     if (t.closest("[data-tax-email]") && TAX.pkg) {
-      var D = TAX.data, to = D.preparer && D.preparer.email || "";
-      var who = {}; try { who = JSON.parse(localStorage.getItem("fundOwnerWho")) || {}; } catch (x) {}
-      var mine = String(who.email || "").toLowerCase();
-      var meRow = (D.team || []).filter(function (m) { return m.email === mine; })[0];
-      var cc = (D.team || []).filter(function (m) { return m.email && m.email !== mine; }).map(function (m) { return m.email; });
+      var M = taxMail();
       // Only this session's save is sure to match the numbers in the email.
       if (!TAX.saved) toast("Tap Save to the P&L first, so the email links to today's numbers.");
-      var body = window.FundTax.emailBody(TAX.pkg, { sheet: TAX.saved ? TAX.saved.url : "", pnl: D.pnl && D.pnl.url }, meRow ? meRow.name.split(" ")[0] : (String(who.name || "").split(" ")[0] || "Sam"));
-      location.href = "mailto:" + encodeURIComponent(to) + "?" + (cc.length ? "cc=" + encodeURIComponent(cc.join(",")) + "&" : "") +
-        "subject=" + encodeURIComponent(TAX.year + " The Fund Worldwide, LLC: organizer for the 1065 and K-1s") + "&body=" + encodeURIComponent(body);
+      location.href = "mailto:" + encodeURIComponent(M.to) + "?" + (M.cc.length ? "cc=" + encodeURIComponent(M.cc.join(",")) + "&" : "") +
+        "subject=" + encodeURIComponent(M.subject) + "&body=" + encodeURIComponent(M.body);
+      return;
+    }
+    if (t.closest("[data-tax-copy]")) {
+      var ta = $("taxPreviewText"), done = function () { toast("Copied. Paste it into Gmail."); };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(ta.value).then(done, function () { ta.select(); document.execCommand("copy"); done(); });
+      else { ta.select(); document.execCommand("copy"); done(); }
       return;
     }
     var del = t.closest("[data-tax-del]");
@@ -3498,6 +3516,23 @@
   }
   // Every tenant text, call and voicemail on the line, newest first. Reply opens their conversation.
   // Zillow leads: applicants the server files from Zillow's emails (Source "Zillow"), newest message first.
+  // A short reply for a lead on a home that's already rented. Zillow relays mail sent to the lead's convo address.
+  // It only opens a draft: whoever taps it reads it and sends it.
+  function rentedReply(c) {
+    var first = String(c.name || "").split(" ")[0], first2 = first ? first.charAt(0).toUpperCase() + first.slice(1).toLowerCase() : "";
+    var street = String(c.property || "").split(",")[0].trim();
+    return "mailto:" + encodeURIComponent(c.email) + "?subject=" + encodeURIComponent("Re: " + (street || "Your message")) + "&body=" + encodeURIComponent(
+      "Hi" + (first2 ? " " + first2 : "") + ", thanks for reaching out" + (street ? " about " + street : "") + ". It's rented now, so it's no longer available. Sorry about that! " +
+      "If you'd like, we can let you know when another home opens up.");
+  }
+  // Handled on a lead card: marks it Contacted, so it leaves Today (Today only shows Stage New).
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-lead-done]");
+    if (!b || b.disabled) return;
+    b.disabled = true; b.textContent = "Saving…";
+    FundAPI.run.withSuccessHandler(function () { toast("Marked Contacted."); load(); })
+      .withFailureHandler(function (err) { b.disabled = false; b.textContent = "Handled"; toast("Didn't save: " + errText(err)); }).setLeadStage(b.getAttribute("data-lead-done"), "Contacted");
+  });
   function zillowLeads(d) {
     var log = d.contactLog || [];
     return (d.contacts || []).filter(function (c) { return c.type === "Prospect" && c.source === "Zillow"; }).map(function (c) {
