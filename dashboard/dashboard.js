@@ -122,6 +122,11 @@
     var capTotal = row(cap, /^total$/i) || zero;
 
     var last = -1; income.forEach(function (v, i) { if (v > 0) last = i; });
+    // The month we're in isn't closed: it shows as a "(partial)" column but stays out of YTD, averages, margin and
+    // run rate until it ends. Its numbers come from the Ops tab's homes (d.partial), entered so far.
+    // shortcut: in January nothing is closed, so the KPIs fall back to the no-income view below; fine for one month.
+    var PM = d.partial && typeof d.partial.month === "number" ? d.partial : null, pm = PM ? PM.month : -1;
+    if (pm >= 0 && last >= pm) last = pm - 1;
     var noIncome = last < 0; // a new year's P&L before January's rent is in: show everything else, not a blank page
     if (noIncome) last = 0;
 
@@ -366,21 +371,26 @@
     if (!run) plProfit = profit;
     var plMargin = sum(income, last) ? sum(plProfit, last) / sum(income, last) : 0;
     var lines = [["Rental income", income, "sum"], ["Loan payments", loans, "cost"], [run ? "Property tax (spread)" : "Property tax", plTax, "cost"], ["Everything else", otherCosts, "cost"], ["Insurance", insurance, "sub"], ["Utilities", utilities, "sub"], ["Repairs &amp; expenses", expenses, "sub"], ["Total going out", plOut, "sum"], ["Profit / loss", plProfit, "pl"]];
+    // The partial month shows what's entered so far, as is (no tax spreading): same order as the lines above.
+    var pOther = PM ? PM.insurance + PM.utilities + PM.expenses : 0, pOut = PM ? PM.loans + PM.taxes + pOther : 0;
+    var partVals = PM ? [PM.income, PM.loans, PM.taxes, pOther, PM.insurance, PM.utilities, PM.expenses, pOut, PM.income - pOut] : [];
     html += '<section class="card o-pl"><div class="today-head"><div><h2>Profit &amp; loss</h2></div>' +
       '<span class="seg" role="group" aria-label="How property tax is shown"><button type="button" data-plmode="actual" aria-pressed="' + !run + '">Actual</button><button type="button" data-plmode="run" aria-pressed="' + run + '">Run rate</button></span></div>' +
       '<p class="sub">' + (run
         ? "Run rate: this year's property tax (" + money(taxYear) + (fallIn > 0 ? ", both installments" : ", estimated as twice the spring bill") + ") spread evenly at " + money(taxMonth) + " a month, so every month shows what it really costs to hold the portfolio. Everything else is actual."
         : "Operations, from the Monthly Summaries tab. Costs are split into loan payments, property tax, and everything else. Months not entered yet are greyed out. Switch to Run rate to spread property tax across the year.") +
+        (pm >= 0 ? " " + MONTHS[pm] + " (partial) is what's on the Ops tab so far; it stays out of YTD, margin and run rate until the month ends." : "") +
       '</p><div class="tbl-wrap"><table><thead><tr><th></th>' +
-      MONTHS.map(function (m, i) { return '<th class="' + (i > last ? "muted" : "") + '">' + m + "</th>"; }).join("") + "<th>YTD</th></tr></thead><tbody>" +
-      lines.map(function (L) {
+      MONTHS.map(function (m, i) { return i === pm ? '<th class="partial" title="Entered so far; not in YTD until the month ends">' + m + " (partial)</th>" : '<th class="' + (i > last ? "muted" : "") + '">' + m + "</th>"; }).join("") + "<th>YTD</th></tr></thead><tbody>" +
+      lines.map(function (L, li) {
         var cls = { cost: "indent cost", sub: "indent subline", pl: "pl" }[L[2]] || "sum";
         return '<tr class="' + cls + '"><td>' + L[0] + "</td>" + L[1].map(function (v, i) {
+          if (i === pm) return '<td class="partial">' + money(partVals[li]) + "</td>";
           var c = i > last ? "muted" : L[2] === "pl" ? (v < 0 ? "neg" : "pos") : "";
           return '<td class="' + c + '">' + (i > last ? "—" : money(v)) + "</td>";
         }).join("") + '<td class="' + (L[2] === "pl" ? (sum(L[1], last) < 0 ? "neg" : "pos") : "") + '">' + money(sum(L[1], last)) + "</td></tr>";
       }).join("") +
-      '<tr class="indent"><td>Margin</td>' + MONTHS.map(function (_, i) { return '<td class="' + (i > last ? "muted" : "") + '">' + (i > last || !income[i] ? "—" : pct(plProfit[i] / income[i])) + "</td>"; }).join("") + "<td>" + pct(plMargin) + "</td></tr>" +
+      '<tr class="indent"><td>Margin</td>' + MONTHS.map(function (_, i) { return '<td class="' + (i === pm ? "partial" : i > last ? "muted" : "") + '">' + (i > last || !income[i] ? "—" : pct(plProfit[i] / income[i])) + "</td>"; }).join("") + "<td>" + pct(plMargin) + "</td></tr>" +
       "</tbody></table></div></section>";
     html += todoCard(d) + propertyCard() + projectsCard(d) + "</div>";
 
@@ -2566,7 +2576,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-07e"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-07f"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };

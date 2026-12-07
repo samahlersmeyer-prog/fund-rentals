@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-07e';
+const CODE_VERSION = '2026-12-07f';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -653,6 +653,27 @@ function pnlBlocks_(sheets, detail) {
   return out;
 }
 
+/**
+ * This month so far, for the P&L table's "(partial)" column: each Ops block's homes added up for the current month.
+ * Read from the homes, not the Totals column, because that cell holds notes while a month is open (Dec 2026:
+ * "PARTIAL - deposits landed…"), which Monthly Summaries reads as nothing. Only for this year's P&L; null otherwise.
+ */
+function partialMonth_(ss) {
+  try {
+    const tz = Session.getScriptTimeZone(), now = new Date();
+    const year = Number((/\b(20\d\d)\b/.exec(ss.getName()) || [])[1]);
+    if (year !== Number(Utilities.formatDate(now, tz, 'yyyy'))) return null;
+    const m = Number(Utilities.formatDate(now, tz, 'M')) - 1;
+    const blocks = pnlBlocks_(ss.getSheets().filter((sh) => PNL_OPS_TABS_.test(sh.getName())), false);
+    const out = { month: m };
+    [['income', /rental income/i], ['loans', /loan/i], ['expenses', /expenses/i], ['utilities', /util/i], ['insurance', /insurance/i], ['taxes', /tax/i]].forEach((k) => {
+      const b = blocks.filter((x) => k[1].test(x.label))[0];
+      out[k[0]] = b ? Math.round(b.props.reduce((a, p) => a + (p.months[m] || 0), 0) * 100) / 100 : 0;
+    });
+    return out;
+  } catch (e) { return null; } // the table just goes without the partial column
+}
+
 // "Utilties" is how the sheets spell it; "Non-Escrow Insurance" is insurance, not escrow.
 const PNL_OPEX_ = [[/secur|deposit/i, ''], [/rental income|^income$/i, 'income'], [/loan/i, 'loans'], [/^escrow/i, 'Tax and insurance (escrow)'], [/expense/i, 'Repairs and upkeep'],
   [/util/i, 'Utilities'], [/insurance/i, 'Insurance'], [/tax/i, 'Property tax']];
@@ -873,6 +894,7 @@ function buildDashboardData_() {
     sheet: T('sheet', () => ({ name: ss.getName(), url: ss.getUrl() })),
     records: T('records', () => ({ url: dealsBook_(TENANT_TAB).getUrl() })),
     summary: T('summary', () => readMonthlySummaries_(ss)),
+    partial: T('partial', () => partialMonth_(ss)),
     byProperty: T('byProperty', () => readOpsIncome_(ss)),
     loansByProperty: T('loansByProperty', () => readOpsBlock_(ss, /^operating loan payments$/i)),
     portfolio: portfolio,
