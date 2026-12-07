@@ -2565,7 +2565,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-07b"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-07c"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -2799,108 +2799,184 @@
   // The server reads the year's P&L and records (getTaxData); tax.js works out the totals and the missing list.
   // "Save to the P&L" writes it to a "Tax package YEAR" tab there (Excel/PDF downloads come from that tab).
   // "Email Derrick" only opens an email in your mail app: nothing is sent until you press send.
-  var TAX = { year: 0, data: null, pkg: null, loading: false, err: "", saved: null, saving: false, want: 0 };
+  var TAX = { year: 0, data: null, pkg: null, loading: false, err: "", saved: null, saving: false, want: 0, open: -1 };
   function loadTax(year) {
     if (TAX.loading) { if (year) TAX.want = year; return; } // a year picked mid-load is loaded right after
     if (TAX.data && !year && !TAX.err) return;
     TAX.loading = true; TAX.err = ""; drawTax();
     FundAPI.run.withSuccessHandler(function (r) {
-      TAX.loading = false; TAX.data = r; TAX.year = r.year; TAX.saved = null;
+      TAX.loading = false; TAX.data = r; TAX.year = r.year; TAX.saved = null; TAX.open = -1;
       try { TAX.pkg = window.FundTax.build(r); } catch (e) { TAX.pkg = null; TAX.err = "Couldn't build the organizer: " + e.message; }
       drawTax();
       if (TAX.want && TAX.want !== r.year) { var w = TAX.want; TAX.want = 0; loadTax(w); } else TAX.want = 0;
     }).withFailureHandler(function (e) { TAX.loading = false; TAX.want = 0; TAX.err = errText(e); drawTax(); }).getTaxData(year || TAX.year || 0);
   }
   function drawTax() { var el = $("taxCard"); if (el) el.outerHTML = taxCard(); }
+  // A sheet tab's link ("Ops", "Cap", "Owner Properties"…), optionally to one cell. Older P&Ls name tabs differently.
+  function taxSheet(name, cell) {
+    var L = (TAX.data && TAX.data.links) || {}, u = L[name];
+    if (!u) { var k = Object.keys(L).filter(function (n) { return n.toLowerCase().indexOf(String(name).toLowerCase().slice(0, 3)) === 0; })[0]; u = k ? L[k] : ""; }
+    if (!u && TAX.data && TAX.data.pnl) u = TAX.data.pnl.url;
+    return u ? u + (cell && /#gid=/.test(u) ? "&range=" + encodeURIComponent(cell) : "") : "";
+  }
+  function taxLink(text, sheet, cell) { var u = taxSheet(sheet, cell); return u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + text + "</a>" : text; }
+  function taxAddForm(pre, attr) {
+    pre = pre || {};
+    var kinds = (TAX.data && TAX.data.kinds) || [], P = TAX.pkg;
+    return '<form class="tax-add" data-tax-add' + (attr || "") + '><select name="kind" aria-label="Kind">' + kinds.map(function (k) { return "<option" + (k === pre.add ? " selected" : "") + ">" + esc(k) + "</option>"; }).join("") + "</select>" +
+      '<input name="item" placeholder="What (e.g. Phone, 1213 Oakdale sale closing statement)" aria-label="What" required value="' + esc(pre.item || "") + '">' +
+      '<input name="amount" inputmode="decimal" placeholder="Amount" aria-label="Amount">' +
+      '<select name="who" aria-label="Who"><option value="">Who (optional)</option>' + P.partners.map(function (x) { return "<option" + (x.name === pre.who ? " selected" : "") + ">" + x.name + "</option>"; }).join("") + "</select>" +
+      '<input name="date" type="date" aria-label="Date">' +
+      '<input name="link" type="url" placeholder="Link (Drive, statement)" aria-label="Link">' +
+      '<input name="note" placeholder="Note for Derrick" aria-label="Note">' +
+      '<button type="submit" class="act primary">Add</button></form>';
+  }
+  // The small form that opens under a "still missing" item.
+  function taxFix(m) {
+    var g = m.go || {}, P = TAX.pkg, Y = TAX.year, ye = Y + "-12-31";
+    var date = '<label class="tax-f"><span>Statement date</span><input type="date" name="asOf" value="' + ye + '"></label>';
+    var money2 = function (name, label, val) { return '<label class="tax-f"><span>' + esc(label) + '</span><input name="' + esc(name) + '" inputmode="decimal" placeholder="' + (val != null ? esc(String(Math.round(val))) : "$") + '"></label>'; };
+    if (g.add) return taxAddForm(g);
+    if (g.fix === "loans") return '<form class="tax-fix" data-tax-fixform="loans">' + date +
+      P.loans.filter(function (l) { return (g.names || []).indexOf(l.name) >= 0; }).map(function (l) { return money2("b:" + l.name, l.name + (l.lender ? " (" + l.lender + ")" : ""), l.balance); }).join("") +
+      '<button type="submit" class="act primary">Save balances</button><p class="m">From each loan\'s Dec 31 statement (principal balance). The 1098s go in as Documents.</p></form>';
+    if (g.fix === "debts") {
+      var calc = P.debts.filter(function (r) { return (g.names || []).indexOf(r.item) >= 0 && r.calc; }), typed = P.debts.filter(function (r) { return (g.names || []).indexOf(r.item) >= 0 && !r.calc; });
+      return '<form class="tax-fix" data-tax-fixform="debts">' + (typed.length ? date + typed.map(function (r) { return money2("b:" + r.item, r.item, r.amount); }).join("") + '<button type="submit" class="act primary">Save balances</button>' : "") +
+        (calc.length ? '<p class="m">' + esc(calc.map(function (r) { return r.item; }).join(", ")) + " follow" + (calc.length === 1 ? "s" : "") + " the Owner Loans tab, so they update on their own; check them there after Dec 31.</p>" : "") + "</form>";
+    }
+    if (g.fix === "cash") return '<form class="tax-fix" data-tax-fixform="cash">' + money2("amount", "Bippus checking balance on Dec 31") + '<input type="hidden" name="asOf" value="' + ye + '"><button type="submit" class="act primary">Save</button></form>';
+    if (g.fix === "sale") return '<form class="tax-fix" data-tax-fixform="sale"><label class="tax-f"><span>Home</span><input name="name" value="' + esc(g.name || "") + '" required></label>' +
+      '<label class="tax-f"><span>Closing date</span><input type="date" name="close" required></label>' + money2("price", "Sale price") + money2("agent", "Buyer agent fee") + money2("concessions", "Seller concessions") +
+      money2("other", "Other closing costs") + money2("payoff", "Loan payoff") +
+      '<button type="submit" class="act primary">Save the sale</button><button type="button" class="act" data-tax-empty="' + esc(g.name || "") + '">It sat empty instead</button>' +
+      '<p class="m">From the seller\'s closing statement. Then add the statement itself as a Document with "sale" in its name.</p></form>';
+    if (g.fix === "done") return '<div class="tax-fix"><button type="button" class="act primary" data-tax-done="' + esc(g.name) + '">It closed: mark Done</button></div>';
+    if (g.fix === "confirm") {
+      var rows = P.samLoans ? P.samLoans.paid.filter(function (e) { return e.confirm; }) : [];
+      return '<div class="tax-fix"><ul class="tax-mini">' + rows.map(function (e) { return "<li><b>" + esc(e.date) + "</b> " + money(e.amount, true) + ' <span class="m">' + esc(e.note) + "</span></li>"; }).join("") + "</ul>" +
+        '<button type="button" class="act primary" data-tax-confirm>Jack confirmed these</button><p class="m">Adds "Confirmed with Jack" and your name to each note on the Owner Loans tab. Fix any wrong amount there first.</p></div>';
+    }
+    if (g.fix === "person") return '<div class="tax-fix"><button type="button" class="act primary" data-person-new="Accountant" data-name="Derrick Allen">Add Derrick</button></div>';
+    if (g.fix === "money") return '<div class="tax-fix"><button type="button" class="act primary" data-tax-tab="money">Open the Money tab</button></div>';
+    return "";
+  }
   function taxCard() {
     var D = TAX.data, P = TAX.pkg;
     var h = '<div id="taxCard">';
     var years = D ? D.years : [];
     h += '<section class="card kpi-card tax-head"><div class="today-head"><div><h2>Year-end organizer for Derrick</h2><p class="sub">Our P&amp;L totals as entered, plus the documents and answers Derrick needs for the 1065 and our K-1s. ' +
-      "These are bookkeeping totals, not tax figures: Derrick decides how each is treated.</p></div>" +
+      "These are bookkeeping totals, not tax figures: Derrick decides how each is treated. Tap any number for the detail.</p></div>" +
       (years.length ? '<label class="tax-year">Tax year <select data-tax-year>' + years.slice().reverse().map(function (y) { return '<option value="' + y + '"' + (y === TAX.year ? " selected" : "") + ">" + y + "</option>"; }).join("") + "</select></label>" : "") + "</div>";
     if (TAX.err) h += '<p class="err">' + esc(TAX.err) + "</p>";
     if (!D || !P) return h + (TAX.err ? "" : '<p class="empty">' + (TAX.loading ? "Reading the " + (TAX.year || "") + " P&amp;L and records…" : "Open this tab to load.") + "</p>") + "</section></div>";
-    var T = P.totals;
+    var T = P.totals, needN = P.missing.filter(function (m) { return m.lvl === "need"; }).length;
+    var jump = function (html, id) { return html.replace('<div class="kpi">', '<div class="kpi tax-jump" role="link" tabindex="0" data-tax-jump="' + id + '">'); };
     h += '<section class="kpis">' +
-      kpi("Rent (rentals)", money(T.income), P.through) +
-      kpi("Loan payments", money(T.loans), "Principal + interest; the 1098s split them") +
-      kpi("Other operating costs", money(T.other), "Taxes, insurance, utilities, repairs") +
-      kpi("Interest paid to Sam", P.samLoans ? money(P.samLoans.interestPaid) : "—", P.samLoans ? P.samLoans.paid.length + " payments on the Owner Loans tab" : "Owner Loans tab not read") +
+      jump(kpi("Rent (rentals)", money(T.income), P.through), "taxRentals") +
+      jump(kpi("Loan payments", money(T.loans), "Principal + interest; the 1098s split them"), "taxRentals") +
+      jump(kpi("Other operating costs", money(T.other), "Taxes, insurance, utilities, repairs"), "taxRentals") +
+      jump(kpi("Interest paid to Sam", P.samLoans ? money(P.samLoans.interestPaid) : "—", P.samLoans ? P.samLoans.groups.filter(function (g) { return g.count; }).map(function (g) { return money(g.paid) + " on " + g.group; }).join(" · ") : "Owner Loans tab not read"), "taxSam") +
+      jump(kpi("Still needed", String(needN), P.missing.length - needN + " more to check"), "taxMissing") +
       "</section>";
-    var needN = P.missing.filter(function (m) { return m.lvl === "need"; }).length;
     h += '<div class="tax-acts">' +
       '<button type="button" class="act primary" data-tax-save' + (TAX.saving ? " disabled" : "") + ">" + (TAX.saving ? "Saving…" : "Save to the " + TAX.year + " P&amp;L") + "</button>" +
       (TAX.saved ? '<a class="act" href="' + esc(TAX.saved.url) + '" target="_blank" rel="noopener">Open the tab</a><a class="act" href="' + esc(TAX.saved.pdf) + '" target="_blank" rel="noopener">PDF</a><a class="act" href="' + esc(TAX.saved.xlsx) + '" target="_blank" rel="noopener">Excel</a>' : "") +
       '<button type="button" class="act" data-tax-print>Print or save as PDF</button>' +
       '<button type="button" class="act" data-tax-email>Email Derrick</button>' +
       '<button type="button" class="act" data-tax-reload>Refresh</button></div>' +
-      '<p class="m">' + (needN ? needN + " thing" + (needN > 1 ? "s" : "") + " still needed before it goes to Derrick. " : "Nothing needed; clear the checks below too. ") +
-      "Email Derrick opens a draft in your mail app; you review and send it.</p></section>";
+      '<p class="m">Email Derrick opens a draft in your mail app; you review and send it.</p></section>';
 
-    h += '<section class="card"><h2>Still missing or to check</h2>' + (P.missing.length ? '<ul class="notes">' + P.missing.map(function (m) {
-      return '<li><span class="dot ' + (m.lvl === "need" ? "neg" : "mid") + '"></span><span>' + esc(m.text) + (m.where ? '<br><span class="m">Fix in: ' + esc(m.where) + "</span>" : "") + "</span></li>";
+    h += '<section class="card" id="taxMissing"><h2>Still missing or to check</h2><p class="sub">Tap Fix to take care of it here. Things that live in the P&amp;L itself open the sheet at the right spot.</p>' + (P.missing.length ? '<ul class="notes tax-missing">' + P.missing.map(function (m, i) {
+      var g = m.go || {}, canFix = g.fix || g.add, u = g.sheet ? taxSheet(g.sheet, g.cell) : "";
+      return '<li><span class="dot ' + (m.lvl === "need" ? "neg" : "mid") + '"></span><span>' + esc(m.text) +
+        '<span class="tax-go">' + (canFix ? '<button type="button" class="act' + (TAX.open === i ? " primary" : "") + '" data-tax-fix="' + i + '" aria-expanded="' + (TAX.open === i) + '">' + (TAX.open === i ? "Close" : "Fix") + "</button>" : "") +
+        (u ? '<a class="act" href="' + esc(u) + '" target="_blank" rel="noopener">' + (canFix ? "Open sheet" : "Open " + esc(g.cell ? g.sheet + " " + g.cell : g.sheet)) + "</a>" : "") + "</span>" +
+        (TAX.open === i ? taxFix(m) : "") + "</span></li>";
     }).join("") + "</ul>" : '<p class="empty">Nothing. Save it to the P&amp;L and email Derrick.</p>') + "</section>";
 
     var cell = function (v) { return "<td>" + (v ? money(Math.round(v)) : "—") + "</td>"; };
-    h += '<section class="card"><h2>Rentals: rent and costs by home</h2><p class="sub">From the ' + (D.pnl ? '<a href="' + esc(D.pnl.url) + '" target="_blank" rel="noopener">' + esc(D.pnl.name) + "</a>" : "P&amp;L") +
-      ", as entered. Deposits are shown apart from rent.</p><div class=\"tbl-wrap\"><table><thead><tr><th>Home</th><th>Rent</th>" +
+    h += '<section class="card" id="taxRentals"><h2>Rentals: rent and costs by home</h2><p class="sub">From the ' + (D.pnl ? '<a href="' + esc(D.pnl.url) + '" target="_blank" rel="noopener">' + esc(D.pnl.name) + "</a>" : "P&amp;L") +
+      ", as entered. Tap a home to open the Ops tab. Deposits are shown apart from rent.</p><div class=\"tbl-wrap\"><table><thead><tr><th>Home</th><th>Rent</th>" +
       P.opsLabels.map(function (l) { return "<th>" + esc(l) + "</th>"; }).join("") + "<th>Deposits in (out)</th></tr></thead><tbody>" +
-      P.homes.map(function (x) { return "<tr><td>" + esc(x.name) + "</td>" + cell(x.income) + P.opsLabels.map(function (l) { return cell(x.ops[l]); }).join("") + cell(x.deposits) + "</tr>"; }).join("") +
+      P.homes.map(function (x) { return "<tr><td>" + taxLink(esc(x.name), "Ops") + "</td>" + cell(x.income) + P.opsLabels.map(function (l) { return cell(x.ops[l]); }).join("") + cell(x.deposits) + "</tr>"; }).join("") +
       '<tr class="pl"><td>Total</td>' + cell(T.income) + P.opsLabels.map(function (l) { return cell(P.ops[l]); }).join("") + cell(T.deposits) + "</tr></tbody></table></div>" +
-      (P.biz.length ? '<p class="m">General business detail (Gen Biz tab): ' + P.biz.map(function (b) { return esc(b.name) + " " + money(b.amount); }).join(", ") + ".</p>" : "") + "</section>";
+      (P.biz.length ? '<p class="m">' + taxLink("General business detail (Gen Biz tab)", "Gen Biz") + ": " + P.biz.map(function (b) { return esc(b.name) + " " + money(b.amount); }).join(", ") + ".</p>" : "") + "</section>";
 
     var capHomes = P.homes.filter(function (x) { return Object.keys(x.cap).length; });
-    if (capHomes.length) h += '<section class="card"><h2>Rentals: Cap tab by home</h2><p class="sub">As entered on the Cap tab. Derrick decides what is a repair, an improvement or part of a purchase.' +
-      (P.samInCap ? " The Cap tab's General Business loan payments (" + money(P.samInCap) + ") are the interest paid to Sam, so they're counted once, under Interest paid to Sam." : "") + '</p><div class="tbl-wrap"><table><thead><tr><th>Home</th>' +
+    if (capHomes.length) h += '<section class="card"><h2>Rentals: Cap tab by home</h2><p class="sub">As entered on the ' + taxLink("Cap tab", "Cap") + ". Derrick decides what is a repair, an improvement or part of a purchase." +
+      (P.samInCap ? " The Cap tab's General Business loan payments (" + money(P.samInCap) + ') are the interest paid to Sam, so they\'re counted once, <a href="#taxSam" data-tax-jump="taxSam">under Interest paid to Sam</a>.' : "") + '</p><div class="tbl-wrap"><table><thead><tr><th>Home</th>' +
       P.capLabels.map(function (l) { return "<th>" + esc(l) + "</th>"; }).join("") + "</tr></thead><tbody>" +
-      capHomes.map(function (x) { return "<tr><td>" + esc(x.name) + "</td>" + P.capLabels.map(function (l) { return cell(x.cap[l]); }).join("") + "</tr>"; }).join("") + "</tbody></table></div></section>";
+      capHomes.map(function (x) { return "<tr><td>" + taxLink(esc(x.name), "Cap") + "</td>" + P.capLabels.map(function (l) { return cell(x.cap[l]); }).join("") + "</tr>"; }).join("") + "</tbody></table></div></section>";
 
-    if (P.flips.length) h += '<section class="card"><h2>Flips</h2><p class="sub">Homes in Owner Projects, kept out of the rental totals. Derrick decides how they\'re taxed.</p><ul class="notes">' +
+    if (P.flips.length) h += '<section class="card"><h2>Flips</h2><p class="sub">Homes in ' + taxLink("Owner Projects", "Owner Projects") + ", kept out of the rental totals. Derrick decides how they're taxed.</p><ul class=\"notes\">" +
       P.flips.map(function (x) { var L = Object.keys(x.ops).map(function (l) { return [l, x.ops[l]]; }).concat(Object.keys(x.cap).map(function (l) { return [l, x.cap[l]]; }));
         return '<li><span class="dot"></span><span><b>' + esc(x.name) + "</b><br>" + L.map(function (p) { return esc(p[0]) + " " + money(p[1]); }).join(", ") + (x.income ? ", rent " + money(x.income) : "") + "</span></li>"; }).join("") + "</ul></section>";
 
     if (P.sales.length || P.purchases.length) {
       h += '<section class="card"><h2>Bought and sold</h2><ul class="notes">' +
-        P.sales.map(function (x) { return '<li><span class="dot"></span><span><b>Sold ' + esc(x.name) + "</b> on " + esc(x.date) + (x.price ? " for " + money(x.price) : "") +
+        P.sales.map(function (x) { return '<li><span class="dot"></span><span><b>' + taxLink("Sold " + esc(x.name), "Owner Projects") + "</b> on " + esc(x.date) + (x.price ? " for " + money(x.price) : "") +
           '<br><span class="m">Selling costs ' + money(x.costs) + (x.payoff ? ", loan payoff " + money(x.payoff) : "") + " (Owner Projects)</span></span></li>"; }).join("") +
-        P.purchases.map(function (x) { return '<li><span class="dot"></span><span><b>Bought ' + esc(x.name) + "</b>" + (x.date ? " on " + esc(x.date) : "") + (x.cost ? " for " + money(x.cost) : "") +
+        P.purchases.map(function (x) { return '<li><span class="dot"></span><span><b>' + taxLink("Bought " + esc(x.name), "Owner Properties") + "</b>" + (x.date ? " on " + esc(x.date) : "") + (x.cost ? " for " + money(x.cost) : "") +
           (x.upfront || x.firstRent ? '<br><span class="m">' + (x.upfront ? money(x.upfront) + " cash at closing (Cap tab, part of the price)" : "") + (x.firstRent ? (x.upfront ? ", " : "") + "rent from " + x.firstRent : "") + "</span>" : "") + "</span></li>"; }).join("") + "</ul></section>";
+    }
+
+    // Interest paid to Sam, payment by payment
+    if (P.samLoans) {
+      var S = P.samLoans;
+      h += '<section class="card" id="taxSam"><h2>Interest paid to Sam: ' + money(S.interestPaid) + '</h2><p class="sub">Every "Interest paid" row dated ' + TAX.year + " on the " + taxLink("Owner Loans tab", "Owner Loans") +
+        ". The Fund deducts this interest and Sam reports it as income. Principal owed to Sam today: " + money(S.principal) + ".</p>" +
+        '<div class="tbl-wrap"><table><thead><tr><th>Loans</th><th>Principal</th><th>Payments</th><th>Interest paid</th></tr></thead><tbody>' +
+        S.groups.map(function (g) { return "<tr><td>" + esc(g.group) + "</td>" + cell(g.principal) + "<td>" + g.count + "</td><td>" + money(g.paid, true) + "</td></tr>"; }).join("") +
+        '<tr class="pl"><td>Total</td>' + cell(S.principal) + "<td>" + S.paid.length + "</td><td>" + money(S.interestPaid, true) + "</td></tr></tbody></table></div>" +
+        '<div class="tbl-wrap"><table class="tax-ledger"><thead><tr><th>Date</th><th>Loans</th><th>Amount</th><th>Note</th></tr></thead><tbody>' +
+        S.paid.map(function (e) { return "<tr><td>" + esc(e.date) + "</td><td>" + esc(e.group) + '</td><td class="' + (e.amount < 0 ? "neg" : "") + '">' + money(e.amount, true) + "</td><td>" +
+          (e.confirm ? '<span class="pill mid">Confirm with Jack</span> ' : "") + '<span class="m">' + esc(e.note) + "</span></td></tr>"; }).join("") + "</tbody></table></div></section>";
     }
 
     var red = function (ok) { return ok ? "" : "neg"; };
     h += '<section class="card"><h2>Loans and balances</h2><div class="tbl-wrap"><table><thead><tr><th>Loan</th><th>Lender</th><th>Balance</th><th>As of</th></tr></thead><tbody>' +
-      P.loans.map(function (l) { return "<tr><td>" + esc(l.name) + "</td><td>" + esc(l.lender || "") + "</td>" + cell(l.balance) + '<td class="' + red(l.yearEnd) + '">' + esc(l.asOf || "—") + "</td></tr>"; }).join("") +
-      P.debts.map(function (r) { return "<tr><td>" + esc(r.item) + "</td><td></td>" + cell(r.amount) + '<td class="' + red(!r.amount || window.FundTax.yearEnd(r.asOf, TAX.year)) + '">' + esc(r.asOf || "—") + "</td></tr>"; }).join("") +
-      "<tr><td>Bank balance Dec 31</td><td></td>" + (P.cash ? cell(P.cash.amount) + "<td>" + esc(P.cash.asOf) + "</td>" : '<td>—</td><td class="neg">Missing</td>') + "</tr>" +
-      (P.depositsEnd != null ? "<tr><td>Deposits held at year end</td><td></td>" + cell(P.depositsEnd) + '<td><span class="m">' + money(P.depositsStart) + " at the start + " + money(T.deposits) + " in less out</span></td></tr>" : "") +
-      "</tbody></table></div><p class=\"m\">Red dates aren't Dec 31: Derrick needs Dec 31 balances (a January statement shows them).</p>" +
-      (P.samLoans ? '<p class="m">Sam\'s loans to the Fund: ' + money(P.samLoans.principal) + " principal today. Interest paid to him in " + TAX.year + ": " + money(P.samLoans.interestPaid) +
-        (P.samLoans.url ? ' (<a href="' + esc(P.samLoans.url) + '" target="_blank" rel="noopener">Owner Loans tab</a>)' : "") + ". Partners " + P.partners.map(function (x) { return x.name + " " + x.share * 100 + "%"; }).join(", ") + ".</p>" : "") + "</section>";
+      P.loans.map(function (l) { return "<tr><td>" + taxLink(esc(l.name), "Owner Properties") + "</td><td>" + esc(l.lender || "") + "</td>" + cell(l.balance) + '<td class="' + red(l.yearEnd) + '">' + esc(l.asOf || "—") + "</td></tr>"; }).join("") +
+      P.debts.map(function (r) { return "<tr><td>" + taxLink(esc(r.item), r.calc ? "Owner Loans" : "Owner Balance Sheet") + "</td><td></td>" + cell(r.amount) + '<td class="' + red(!r.amount || window.FundTax.yearEnd(r.asOf, TAX.year)) + '">' + esc(r.asOf || "—") + "</td></tr>"; }).join("") +
+      "<tr><td>" + taxLink("Bank balance Dec 31", "Owner Balances") + "</td><td></td>" + (P.cash ? cell(P.cash.amount) + "<td>" + esc(P.cash.asOf) + "</td>" : '<td>—</td><td class="neg">Missing</td>') + "</tr>" +
+      (P.depositsEnd != null ? "<tr><td>" + taxLink("Deposits held at year end", "Owner Balance Sheet") + "</td><td></td>" + cell(P.depositsEnd) + '<td><span class="m">' + money(P.depositsStart) + " at the start + " + money(T.deposits) + " in less out</span></td></tr>" : "") +
+      "</tbody></table></div><p class=\"m\">Red dates aren't Dec 31: Derrick needs Dec 31 balances (a January statement shows them). Fix them from the list above. Partners " +
+      P.partners.map(function (x) { return x.name + " " + x.share * 100 + "%"; }).join(", ") + ".</p></section>";
 
-    var kinds = D.kinds || [];
-    h += '<section class="card"><h2>Added by hand</h2><p class="sub">What the P&amp;L can\'t show: costs you paid yourselves, contractors for 1099s, money put in or taken out, debt forgiven, notes for Derrick, and documents (paste a Drive link; put "sale" or "purchase" in a closing statement\'s name).</p>' +
+    h += '<section class="card" id="taxAdded"><h2>Added by hand</h2><p class="sub">What the P&amp;L can\'t show: costs you paid yourselves, contractors for 1099s, money put in or taken out, debt forgiven, notes for Derrick, and documents (paste a Drive link; put "sale" or "purchase" in a closing statement\'s name). Kept on the ' + taxLink("Owner Tax Items tab", "Owner Tax Items") + ".</p>" +
       (P.items.length ? '<ul class="notes tax-items">' + P.items.map(function (i) {
         return '<li><span class="dot"></span><span><b>' + esc(i.kind) + ":</b> " + esc(i.item) + (i.amount != null ? " " + money(i.amount, true) : "") + (i.who ? " (" + esc(i.who) + ")" : "") + (i.date ? ", " + esc(i.date) : "") +
           (i.link ? ' <a href="' + esc(i.link) + '" target="_blank" rel="noopener">link</a>' : "") + (i.note ? '<br><span class="m">' + esc(i.note) + "</span>" : "") +
           '</span><button type="button" class="act tax-del" data-tax-del="' + esc(i.ref) + '" aria-label="Remove ' + esc(i.item) + '">Remove</button></li>';
-      }).join("") + "</ul>" : '<p class="empty">Nothing added for ' + TAX.year + " yet.</p>") +
-      '<form class="tax-add" data-tax-add><select name="kind" aria-label="Kind">' + kinds.map(function (k) { return "<option>" + esc(k) + "</option>"; }).join("") + "</select>" +
-      '<input name="item" placeholder="What (e.g. Phone, 1213 Oakdale sale closing statement)" aria-label="What" required>' +
-      '<input name="amount" inputmode="decimal" placeholder="Amount" aria-label="Amount">' +
-      '<select name="who" aria-label="Who"><option value="">Who (optional)</option>' + P.partners.map(function (x) { return "<option>" + x.name + "</option>"; }).join("") + "</select>" +
-      '<input name="date" type="date" aria-label="Date">' +
-      '<input name="link" type="url" placeholder="Link (Drive, statement)" aria-label="Link">' +
-      '<input name="note" placeholder="Note for Derrick" aria-label="Note">' +
-      '<button type="submit" class="act primary">Add</button></form></section>';
+      }).join("") + "</ul>" : '<p class="empty">Nothing added for ' + TAX.year + " yet.</p>") + taxAddForm({}) + "</section>";
     return h + "</div>";
+  }
+  function taxDone(msg) { toast(msg); TAX.open = -1; TAX.data = null; loadTax(TAX.year); }
+  function taxRun(btn, name, args, msg) {
+    if (btn) { if (btn.disabled) return; btn.disabled = true; }
+    var call = FundAPI.run.withSuccessHandler(function () { taxDone(msg); }).withFailureHandler(function (err) { if (btn) btn.disabled = false; toast(errText(err)); });
+    call[name].apply(call, args);
   }
   document.addEventListener("change", function (e) { if (e.target.matches && e.target.matches("[data-tax-year]")) loadTax(+e.target.value); });
   window.addEventListener("afterprint", function () { document.body.classList.remove("print-tax"); });
+  function taxJump(id) { var el = $(id); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  document.addEventListener("keydown", function (e) { var j = e.target.closest && e.target.closest("[data-tax-jump]"); if (j && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); taxJump(j.getAttribute("data-tax-jump")); } });
   document.addEventListener("click", function (e) {
     var t = e.target.closest && e.target;
     if (!t) return;
-    if (t.closest("[data-tax-reload]")) { loadTax(TAX.year); return; }
+    var j = t.closest("[data-tax-jump]");
+    if (j) { e.preventDefault(); taxJump(j.getAttribute("data-tax-jump")); return; }
+    var fx = t.closest("[data-tax-fix]");
+    if (fx) { var i = +fx.getAttribute("data-tax-fix"); TAX.open = TAX.open === i ? -1 : i; drawTax(); var f = document.querySelector(".tax-missing .tax-fix input, .tax-missing .tax-add input[name=item]"); if (f && TAX.open >= 0) f.focus(); return; }
+    var dn = t.closest("[data-tax-done]");
+    if (dn) { taxRun(dn, "setProjectDone", [dn.getAttribute("data-tax-done")], "Marked Done."); return; }
+    if (t.closest("[data-tax-confirm]")) { taxRun(t.closest("[data-tax-confirm]"), "confirmSamInterest", [TAX.year], "Marked as confirmed with Jack."); return; }
+    var em = t.closest("[data-tax-empty]");
+    if (em) { var li = em.closest(".tax-fix"); li.outerHTML = taxAddForm({ add: "Note for Derrick", item: em.getAttribute("data-tax-empty") + " sat empty (not sold)" }); return; }
+    var tb = t.closest("[data-tax-tab]");
+    if (tb) { showTab(tb.getAttribute("data-tax-tab")); return; }
+    if (t.closest("[data-tax-reload]")) { TAX.data = null; loadTax(TAX.year); return; }
     if (t.closest("[data-tax-print]")) { document.body.classList.add("print-tax"); window.print(); return; }
     if (t.closest("[data-tax-save]") && TAX.pkg) {
       TAX.saving = true; drawTax();
@@ -2923,20 +2999,21 @@
       return;
     }
     var del = t.closest("[data-tax-del]");
-    if (del && window.confirm("Remove this item?")) {
-      del.disabled = true;
-      FundAPI.run.withSuccessHandler(function () { loadTax(TAX.year); }).withFailureHandler(function (err) { del.disabled = false; toast(errText(err)); }).removeTaxItem(+del.getAttribute("data-tax-del"));
-    }
+    if (del && window.confirm("Remove this item?")) taxRun(del, "removeTaxItem", [+del.getAttribute("data-tax-del")], "Removed.");
   });
   document.addEventListener("submit", function (e) {
-    var f = e.target.closest && e.target.closest("[data-tax-add]");
+    var f = e.target.closest && e.target.closest("[data-tax-add], [data-tax-fixform]");
     if (!f) return;
     e.preventDefault();
-    var g = function (n) { return f.elements[n].value.trim(); };
-    var b = f.querySelector("button"); if (b.disabled) return; b.disabled = true;
-    FundAPI.run.withSuccessHandler(function () { loadTax(TAX.year); toast("Added."); })
-      .withFailureHandler(function (err) { b.disabled = false; toast(errText(err)); })
-      .addTaxItem({ year: TAX.year, kind: g("kind"), item: g("item"), amount: g("amount"), who: g("who"), date: g("date"), link: g("link"), note: g("note") });
+    var g = function (n) { return f.elements[n] ? f.elements[n].value.trim() : ""; };
+    var b = f.querySelector("button[type=submit]");
+    if (f.hasAttribute("data-tax-add")) return taxRun(b, "addTaxItem", [{ year: TAX.year, kind: g("kind"), item: g("item"), amount: g("amount"), who: g("who"), date: g("date"), link: g("link"), note: g("note") }], "Added.");
+    var kind = f.getAttribute("data-tax-fixform");
+    var list = [].filter.call(f.elements, function (el) { return /^b:/.test(el.name) && el.value.trim(); }).map(function (el) { return { name: el.name.slice(2), item: el.name.slice(2), balance: el.value.trim(), amount: el.value.trim() }; });
+    if (kind === "loans") return taxRun(b, "setLoanBalances", [list, g("asOf")], "Loan balances saved.");
+    if (kind === "debts") return taxRun(b, "setDebtBalances", [list, g("asOf")], "Balances saved.");
+    if (kind === "cash") return taxRun(b, "addBalance", [g("amount"), g("asOf")], "Dec 31 balance saved.");
+    if (kind === "sale") return taxRun(b, "saveSale", [{ name: g("name"), close: g("close"), price: g("price"), agent: g("agent"), concessions: g("concessions"), other: g("other"), payoff: g("payoff") }], "Sale saved and marked Done.");
   });
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-refresh-values]");
