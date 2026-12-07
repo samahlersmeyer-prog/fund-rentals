@@ -133,6 +133,7 @@ tr.sum td { font-weight: 700; }
 tr.pl td { font-weight: 700; border-bottom: 0; border-top: 2px solid var(--ink); }
 td.neg { color: var(--neg); } td.pos { color: var(--pos); }
 td.muted, th.muted { color: #B4B8C6; }
+td.partial, th.partial { color: var(--muted); font-style: italic; white-space: nowrap; }
 tr.indent td:first-child { padding-left: 22px; color: var(--muted); }
 tr.cost td { font-weight: 600; }
 tr.cost td:first-child { color: var(--ink); }
