@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-06a';
+const CODE_VERSION = '2026-12-06b';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -3629,12 +3629,11 @@ function rentData_(ss, units, tenants) {
 function readRentPlans_(ss) {
   const sh = ss.getSheetByName(PLAN_TAB);
   if (!sh || sh.getLastRow() < 2) return [];
-  const tz = Session.getScriptTimeZone();
-  const day = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : String(x || '').trim());
-  const month = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM') : String(x || '').trim().slice(0, 7));
+  // Display values, so a date typed by hand reads as shown, whatever the sheet's and script's time zones are.
+  const day = (x) => { const s = String(x || '').trim(), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s); return m ? m[3] + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2) : s.slice(0, 10); };
   const last = {};
-  sh.getRange(2, 1, sh.getLastRow() - 1, PLAN_HEAD.length).getValues().forEach((r) => {
-    const p = { month: month(r[0]), unitId: String(r[1] || '').trim(), tenant: String(r[3] || '').trim(), promised: day(r[4]),
+  sh.getRange(2, 1, sh.getLastRow() - 1, PLAN_HEAD.length).getDisplayValues().forEach((r) => {
+    const p = { month: day(r[0]).slice(0, 7), unitId: String(r[1] || '').trim(), tenant: String(r[3] || '').trim(), promised: day(r[4]),
       amount: num_(r[5]), note: String(r[6] || ''), updated: day(r[7]), by: String(r[8] || '') };
     if (p.month && p.unitId) last[p.month + '|' + p.unitId + '|' + p.tenant.toLowerCase()] = p;
   });
