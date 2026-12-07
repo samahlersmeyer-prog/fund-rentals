@@ -84,9 +84,91 @@
     document.querySelectorAll("[data-dsub]").forEach(function (x) { x.setAttribute("aria-pressed", String(x.getAttribute("data-dsub") === dealsSub)); });
     if (dealsSub === "market") openMarket();
   });
+  // Money is four views (Overview, P&L, Debt & cash, Utilities). The view and each view's scroll spot are kept for the session.
+  var MSUBS = [["overview", "Overview"], ["pnl", "P&amp;L"], ["debt", "Debt &amp; cash"], ["utilities", "Utilities"]];
+  var moneySub = "overview", mScroll = {}, billAddOpen = false, plLeft = null, FOLDS = {};
+  try { moneySub = sessionStorage.getItem("moneySub") || moneySub; mScroll = JSON.parse(sessionStorage.getItem("moneyScroll")) || {}; FOLDS = JSON.parse(sessionStorage.getItem("moneyFolds")) || {}; } catch (e) {}
+  var mPending = null; // a spot the page was too short to reach yet (Year over year still loading)
+  ["wheel", "touchstart", "keydown"].forEach(function (ev) { window.addEventListener(ev, function () { mPending = null; }, { passive: true }); });
+  function saveMScroll() {
+    if (tab !== "money" || !LAST || mPending != null) return;
+    mScroll[moneySub] = Math.round(window.scrollY);
+    try { sessionStorage.setItem("moneyScroll", JSON.stringify(mScroll)); } catch (e) {}
+  }
+  // Back to where you left this view; a view not seen yet opens at its top, just under the sub-nav.
+  function restoreMScroll() {
+    var p = document.querySelector('[data-panel="money"]');
+    if (!p || p.hidden) return;
+    mPending = null;
+    var want = mScroll[moneySub];
+    if (want != null) { window.scrollTo(0, want); if (window.scrollY < want - 1) mPending = want; return; }
+    var nav = document.querySelector(".tabs"), off = nav && window.innerWidth > 760 ? nav.offsetHeight : 0;
+    var top = p.getBoundingClientRect().top + window.scrollY - off;
+    if (window.scrollY > top) window.scrollTo(0, top);
+  }
+  function showMoneySub(id, keepScroll) {
+    if (!MSUBS.some(function (m) { return m[0] === id; })) id = "overview";
+    if (!keepScroll) saveMScroll();
+    moneySub = id;
+    try { sessionStorage.setItem("moneySub", id); } catch (e) {}
+    [].forEach.call(document.querySelectorAll(".msub-view"), function (v) { v.hidden = v.getAttribute("data-mview") !== id; });
+    [].forEach.call(document.querySelectorAll("[data-msub]"), function (b) { var on = b.getAttribute("data-msub") === id; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; });
+    plInit();
+    if (!keepScroll) restoreMScroll();
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-msub]");
+    if (b) showMoneySub(b.getAttribute("data-msub"));
+  });
+  // Arrow keys move between the Money views, like any tab list.
+  document.addEventListener("keydown", function (e) {
+    var b = e.target.closest && e.target.closest("[data-msub]");
+    if (!b || ["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(e.key) < 0) return;
+    var ids = MSUBS.map(function (m) { return m[0]; }), i = ids.indexOf(b.getAttribute("data-msub"));
+    i = e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 : (i + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length;
+    e.preventDefault();
+    showMoneySub(ids[i]);
+    var nb = document.querySelector('[data-msub="' + ids[i] + '"]'); if (nb) nb.focus();
+  });
+  var mScrollT = 0;
+  window.addEventListener("scroll", function () { clearTimeout(mScrollT); mScrollT = setTimeout(saveMScroll, 120); }, { passive: true });
+  // P&L table: opens on the latest month (or where you last slid it), and fades its edges while more months hide past them.
+  function plEdge(w) {
+    var box = w && w.parentNode; if (!box || !box.classList.contains("tbl-edge")) return;
+    box.classList.toggle("more-r", w.scrollLeft + w.clientWidth < w.scrollWidth - 1);
+    box.classList.toggle("more-l", w.scrollLeft > 1);
+  }
+  function plInit() {
+    var w = document.querySelector(".o-pl .tbl-wrap");
+    if (!w || !w.clientWidth) return;
+    var c = w.querySelector("th[data-cur]");
+    if (plLeft != null) w.scrollLeft = plLeft;
+    else if (c) {
+      // The latest month sits at the right edge; in December YTD comes along when both fit beside the labels.
+      var y = c.parentNode.lastElementChild, room = w.clientWidth - 40 - c.parentNode.firstElementChild.offsetWidth;
+      var end = c.nextElementSibling === y && y.offsetLeft + y.offsetWidth - c.offsetLeft <= room ? y : c;
+      w.scrollLeft = Math.max(0, end.offsetLeft + end.offsetWidth + 40 - w.clientWidth);
+    }
+    plEdge(w);
+  }
+  document.addEventListener("scroll", function (e) {
+    var w = e.target;
+    if (!w.classList || !w.classList.contains("tbl-wrap")) return;
+    if (w.closest(".o-pl") && w.clientWidth) plLeft = w.scrollLeft;
+    plEdge(w);
+  }, true);
+  window.addEventListener("resize", function () { plInit(); });
+  // Pay-down order and Year over year fold to one line; open or closed stays put across refreshes.
+  document.addEventListener("toggle", function (e) {
+    var f = e.target && e.target.getAttribute && e.target.getAttribute("data-fold");
+    if (!f) return;
+    FOLDS[f] = e.target.open;
+    try { sessionStorage.setItem("moneyFolds", JSON.stringify(FOLDS)); } catch (x) {}
+  }, true);
   var TAB_MOVED = { overview: "money", pnl: "money", expenses: "money", tenants: "rentals", people: "rentals", texts: "rentals", todos: "today" };
   function showTab(id) {
     id = TAB_MOVED[id] || id;
+    if (tab === "money" && id !== "money") saveMScroll();
     tab = id;
     try { sessionStorage.setItem("ownerTab", id); } catch (e) {}
     [].forEach.call(document.querySelectorAll(".tabs [data-tab]"), function (b) { b.setAttribute("aria-selected", b.getAttribute("data-tab") === id); });
@@ -94,7 +176,7 @@
     var nav = document.querySelector(".tabs");
     if (nav && nav.getBoundingClientRect().top <= 0) window.scrollTo(0, nav.offsetTop);
     if (id === "deals" && dealsSub === "market") openMarket();
-    if (id === "money") loadHist();
+    if (id === "money") { loadHist(); plInit(); restoreMScroll(); }
     if (id === "growth") loadHealth();
     if (id === "taxes") loadTax();
   }
@@ -342,22 +424,20 @@
       dView("wholesale", leadCard() + pipelineCard() + dealPeopleCard(d)) + dView("market", marketCard()) + dView("comps", compsCard()) + "</div>";
 
     // ----- Money: the numbers, bills, P&L, each home, work in progress -----
-    html += panel("money");
-    html += '<section class="card kpi-card"><div class="today-head"><div><h2>Portfolio health</h2><p class="sub">Numbers through ' + FULL[last] + ", refreshed " + new Date(d.generatedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ".</p></div></div>" + kpiHtml + "</section>";
+    html += panel("money") + '<div class="subnav seg msubnav" role="tablist" aria-label="Money view">' + MSUBS.map(function (m) {
+      var on = moneySub === m[0];
+      return '<button type="button" role="tab" id="mtab-' + m[0] + '" aria-controls="mview-' + m[0] + '" data-msub="' + m[0] + '" aria-selected="' + on + '" tabindex="' + (on ? 0 : -1) + '">' + m[1] + (m[0] === "utilities" && billsWaiting ? ' <span class="badge">' + billsWaiting + "</span>" : "") + "</button>";
+    }).join("") + "</div>";
+    var mView = function (id, inner) { return '<div class="msub-view" role="tabpanel" id="mview-' + id + '" aria-labelledby="mtab-' + id + '" data-mview="' + id + '"' + (moneySub === id ? "" : " hidden") + ">" + inner + "</div>"; };
+    var mOver = '<section class="card kpi-card"><div class="today-head"><div><h2>Portfolio health</h2><p class="sub">Numbers through ' + FULL[last] + ", refreshed " + new Date(d.generatedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ".</p></div></div>" + kpiHtml + "</section>";
     var taxYr = sum(taxes, 11) > springTax ? sum(taxes, 11) : springTax * 2;
     var doors = units.length;
     var FIN = finData(d, last + 1, mCost + taxYr / 12, doors);
-    html += money3(FIN);
-    html += '<div class="grid2"><div>';
-    html += '<section class="card o-chart"><h2>Month by month</h2><p class="sub">Rental income vs. everything going out (loans, taxes, insurance, utilities, expenses).</p>' +
+    var mChart = '<section class="card o-chart"><h2>Month by month</h2><p class="sub">Rental income vs. everything going out (loans, taxes, insurance, utilities, expenses).</p>' +
       '<div class="legend"><span><i style="background:var(--bar-in)"></i>Income</span><span><i style="background:var(--bar-out)"></i>Going out</span><span><i style="background:var(--pos)"></i>Profit</span></div>' +
       '<div id="chart">' + chart(income, totalOut, profit, last) + "</div></section>";
-    html += "</div><div>";
-    html += '<section class="card o-notes"><h2>Worth knowing</h2><p class="sub">Pulled straight from the numbers.</p><ul class="notes">' +
+    mOver += '<section class="card o-notes"><h2>Worth knowing</h2><p class="sub">Pulled straight from the numbers.</p><ul class="notes">' +
       notes.slice(0, 3).map(function (x) { return '<li><span class="dot ' + x[0] + '"></span><span>' + esc(x[1]) + "</span></li>"; }).join("") + "</ul></section>";
-    html += "</div></div>";
-    html += expensesPanel(d);
-    html += histCard();
     // P&L table
     var otherCosts = MONTHS.map(function (_, i) { return insurance[i] + utilities[i] + expenses[i]; });
     // Run rate: the year's property tax spread evenly over 12 months instead of landing in May and November.
@@ -374,14 +454,14 @@
     // The partial month shows what's entered so far, as is (no tax spreading): same order as the lines above.
     var pOther = PM ? PM.insurance + PM.utilities + PM.expenses : 0, pOut = PM ? PM.loans + PM.taxes + pOther : 0;
     var partVals = PM ? [PM.income, PM.loans, PM.taxes, pOther, PM.insurance, PM.utilities, PM.expenses, pOut, PM.income - pOut] : [];
-    html += '<section class="card o-pl"><div class="today-head"><div><h2>Profit &amp; loss</h2></div>' +
+    var mPl = '<section class="card o-pl"><div class="today-head"><div><h2>Profit &amp; loss</h2></div>' +
       '<span class="seg" role="group" aria-label="How property tax is shown"><button type="button" data-plmode="actual" aria-pressed="' + !run + '">Actual</button><button type="button" data-plmode="run" aria-pressed="' + run + '">Run rate</button></span></div>' +
       '<p class="sub">' + (run
         ? "Run rate: this year's property tax (" + money(taxYear) + (fallIn > 0 ? ", both installments" : ", estimated as twice the spring bill") + ") spread evenly at " + money(taxMonth) + " a month, so every month shows what it really costs to hold the portfolio. Everything else is actual."
         : "Operations, from the Monthly Summaries tab. Costs are split into loan payments, property tax, and everything else. Months not entered yet are greyed out. Switch to Run rate to spread property tax across the year.") +
         (pm >= 0 ? " " + MONTHS[pm] + " (partial) is what's on the Ops tab so far; it stays out of YTD, margin and run rate until the month ends." : "") +
-      '</p><div class="tbl-wrap"><table><thead><tr><th></th>' +
-      MONTHS.map(function (m, i) { return i === pm ? '<th class="partial" title="Entered so far; not in YTD until the month ends">' + m + " (partial)</th>" : '<th class="' + (i > last ? "muted" : "") + '">' + m + "</th>"; }).join("") + "<th>YTD</th></tr></thead><tbody>" +
+      '</p><div class="tbl-edge"><div class="tbl-wrap"><table><thead><tr><th></th>' +
+      MONTHS.map(function (m, i) { return i === pm ? '<th class="partial" data-cur title="Entered so far; not in YTD until the month ends">' + m + " (partial)</th>" : '<th class="' + (i > last ? "muted" : "") + '"' + (i === last && pm < 0 ? " data-cur" : "") + ">" + m + "</th>"; }).join("") + "<th>YTD</th></tr></thead><tbody>" +
       lines.map(function (L, li) {
         var cls = { cost: "indent cost", sub: "indent subline", pl: "pl" }[L[2]] || "sum";
         return '<tr class="' + cls + '"><td>' + L[0] + "</td>" + L[1].map(function (v, i) {
@@ -391,8 +471,9 @@
         }).join("") + '<td class="' + (L[2] === "pl" ? (sum(L[1], last) < 0 ? "neg" : "pos") : "") + '">' + money(sum(L[1], last)) + "</td></tr>";
       }).join("") +
       '<tr class="indent"><td>Margin</td>' + MONTHS.map(function (_, i) { return '<td class="' + (i === pm ? "partial" : i > last ? "muted" : "") + '">' + (i > last || !income[i] ? "—" : pct(plProfit[i] / income[i])) + "</td>"; }).join("") + "<td>" + pct(plMargin) + "</td></tr>" +
-      "</tbody></table></div></section>";
-    html += todoCard(d) + propertyCard() + projectsCard(d) + "</div>";
+      "</tbody></table></div></div></section>";
+    html += mView("overview", mOver + todoCard(d) + projectsCard(d)) + mView("pnl", mPl + mChart + propertyCard() + histCard()) +
+      mView("debt", money3(FIN)) + mView("utilities", expensesPanel(d)) + "</div>";
 
     html += panel("growth") + growthCards(d, FIN, units) + "</div>";
     html += panel("taxes") + taxCard() + "</div>";
@@ -404,6 +485,7 @@
     if (window.FundLive) window.FundLive.data(d); // Messages: live conversations from the business line
     wasOpen.forEach(function (id) { var x = document.querySelector('details.rent[data-unit="' + id + '"]'); if (x) x.open = true; });
     dealsOpen.forEach(function (id) { var x = document.querySelector('details.deal[data-deal="' + id + '"]'); if (x) x.open = true; });
+    plInit();
     applyRentFilter();
     applyDealFilter();
     applyTodayFilter();
@@ -432,10 +514,11 @@
     var owed = list.reduce(function (t, x) { return t + Math.max(0, x.due - x.paid); }, 0);
     var got = list.reduce(function (t, x) { return t + Math.min(x.paid, x.due); }, 0);
     if (compact) {
-      var bad = list.filter(function (x) { return x.status === "Late" || x.status === "Partial"; });
-      if (!bad.length) return "";
-      return '<section class="card rentc compact"><div class="today-head"><div><h2>Rent · ' + mName + '</h2><p class="sub"><b>' + bad.length + "</b> late or short, " + money(owed) + " still out" + planCount(bad) + ".</p></div>" +
-        '<button type="button" class="act" data-goto="rentals" data-focus=".rentc.full">All rent</button></div>' + bad.map(rentRow).join("") + "</section>";
+      var bad = list.filter(function (x) { return x.status === "Late" || x.status === "Partial"; }), paid = list.filter(function (x) { return x.status === "Paid"; });
+      if (!bad.length && !paid.length) return "";
+      return '<section class="card rentc compact"><div class="today-head"><div><h2>Rent · ' + mName + '</h2><p class="sub">' + (bad.length ? "<b>" + bad.length + "</b> late or short, " + money(owed) + " still out" + planCount(bad) : "Nobody is late or short") + ".</p></div>" +
+        '<button type="button" class="act" data-goto="rentals" data-focus=".rentc.full">All rent</button></div>' + bad.map(rentRow).join("") +
+        (paid.length ? '<details class="paid-fold"><summary><span class="pill pos">Paid</span> ' + paid.length + " paid · " + money(paid.reduce(function (t, x) { return t + x.paid; }, 0)) + '<span class="m"> Show</span></summary>' + paid.map(rentRow).join("") + "</details>" : "") + "</section>";
     }
     var h = '<section class="card rentc full"><div class="today-head"><div><h2>Rent · ' + mName + "</h2>" +
       '<p class="sub"><b>' + n("Paid") + " of " + list.length + "</b> paid · " + money(got) + " in" + (owed ? ", " + money(owed) + " out" : "") + (n("Late") ? ' · <b class="late">' + n("Late") + " late</b>" : "") + (n("Partial") ? " · " + n("Partial") + " short" : "") +
@@ -1618,6 +1701,8 @@
     if (!el) return;
     var view = el.closest(".sub-view");
     if (view && view.hidden) showSub(view.getAttribute("data-view"));
+    var mv = el.closest(".msub-view");
+    if (mv && mv.hidden) showMoneySub(mv.getAttribute("data-mview"), true);
     if (el.tagName === "DETAILS") { el.hidden = false; el.open = true; }
     setTimeout(function () { el.scrollIntoView({ block: "start", behavior: "smooth" }); if (el.focus && el.tagName === "INPUT") el.focus(); }, 30);
   });
@@ -1732,12 +1817,12 @@
     // Bills and money
     var U = d.utilities || {}, waiting = (U.bills || []).filter(function (b) { return !b.status; });
     waiting.forEach(function (b) {
-      if (!b.column) add(0, "Bill · account not on your list", (b.utility || "Utility") + " bill" + (b.amount ? " for " + cents(b.amount) : ""), [b.account ? "Account " + b.account : "", b.date ? fmtDate(parseDate(b.date)) : ""], go("money", "Match it to a house"));
-      else if (b.amount == null) add(1, "Bill needs an amount", b.utility + " · " + b.column, [b.date ? fmtDate(parseDate(b.date)) : "", "Couldn't read the amount from the email"], go("money", "Add amount"));
+      if (!b.column) add(0, "Bill · account not on your list", (b.utility || "Utility") + " bill" + (b.amount ? " for " + cents(b.amount) : ""), [b.account ? "Account " + b.account : "", b.date ? fmtDate(parseDate(b.date)) : ""], go("money", "Match it to a house", ' data-focus="#billsCard"'));
+      else if (b.amount == null) add(1, "Bill needs an amount", b.utility + " · " + b.column, [b.date ? fmtDate(parseDate(b.date)) : "", "Couldn't read the amount from the email"], go("money", "Add amount", ' data-focus="#billsCard"'));
       else add(1, "Bill to post", b.utility + " " + cents(b.amount) + " → " + b.column, [b.date ? "Billed " + fmtDate(parseDate(b.date)) : "", b.source],
         '<button type="button" class="act primary" data-bill-post="' + b.row + '" data-amount="' + b.amount + '">Post to P&amp;L</button><button type="button" class="act" data-bill-ignore="' + b.row + '">Ignore</button>');
     });
-    if (!U.error && !(U.accounts || []).length) add(2, "Set up", "Add your utility account numbers", ["Then bills split to each house on their own"], go("money", "Add accounts"));
+    if (!U.error && !(U.accounts || []).length) add(2, "Set up", "Add your utility account numbers", ["Then bills split to each house on their own"], go("money", "Add accounts", ' data-focus="#acctAdd"'));
     var alloc = d.allocate || [];
     if (alloc.length) add(1, "To allocate", money(alloc.reduce(function (t, a) { return t + a.amount; }, 0)) + " in the P&L not split to a house yet", [alloc.length + " cell" + (alloc.length > 1 ? "s" : "") + " marked TO ALLOCATE"], go("money", "See them", ' data-focus=".o-todo"'));
     var bs = d.balances || [], b0 = bs[bs.length - 1], bAge = b0 ? -daysTo(b0.asOf) : null;
@@ -1784,7 +1869,7 @@
     if (w) { todayWho = w.getAttribute("data-who"); try { sessionStorage.setItem("todayWho", todayWho); } catch (x) {} applyTodayFilter(); return; }
     var td = t.closest("[data-todo-done]");
     if (td) { td.disabled = true; td.textContent = "…"; FundAPI.run.withSuccessHandler(load).withFailureHandler(function (err) { td.disabled = false; td.textContent = "Done"; window.alert(errText(err)); }).setTodoDone(+td.getAttribute("data-todo-done"), true); return; }
-    if (t.closest("[data-focus-cash]")) { showTab("money"); var c = $("cashAmt"); if (c) setTimeout(function () { c.scrollIntoView({ block: "center", behavior: "smooth" }); c.focus(); }, 60); return; }
+    if (t.closest("[data-focus-cash]")) { showTab("money"); var c = $("cashAmt"); if (c && c.closest(".msub-view").hidden) showMoneySub(c.closest(".msub-view").getAttribute("data-mview"), true); if (c) setTimeout(function () { c.scrollIntoView({ block: "center", behavior: "smooth" }); c.focus(); }, 60); return; }
   });
   document.addEventListener("submit", function (e) {
     if (e.target.id !== "qaddForm") return;
@@ -2538,17 +2623,23 @@
   function loadHist() {
     if (HIST.data || HIST.loading || HIST.err) return;
     HIST.loading = true;
-    FundAPI.run.withSuccessHandler(function (r) { HIST.loading = false; HIST.data = r; drawHist(); })
+    FundAPI.run.withSuccessHandler(function (r) { HIST.loading = false; HIST.data = r; drawHist(); if (mPending != null) restoreMScroll(); })
       .withFailureHandler(function (err) { HIST.loading = false; HIST.err = errText(err); drawHist(); }).getPnlHistory();
+  }
+  // A card that folds to its title and one key figure. Open or closed is remembered (FOLDS).
+  function fold(id, title, line) {
+    return '<details class="card fin fold" data-fold="' + id + '"' + (FOLDS[id] ? " open" : "") + '><summary><span class="fold-h"><h2>' + title + '</h2><span class="fold-sum">' + line + '</span></span><span class="chev" aria-hidden="true"></span></summary><div class="fold-body">';
   }
   function drawHist() { var el = $("histCard"); if (el) el.outerHTML = histCard(); }
   function histCard() {
-    var h = '<section class="card hist" id="histCard"><h2>Year over year</h2><p class="sub">Every P&amp;L we have. Operating costs keep the homes running; capital is rehab and buying costs, kept apart so it doesn\'t make a year look worse than it ran.</p>';
-    if (HIST.err) return h + '<p class="err">' + esc(HIST.err) + "</p></section>";
-    var D = HIST.data;
-    if (!D) return h + '<p class="empty">Loading past years…</p></section>';
-    var ys = (D.years || []).slice().reverse();
-    if (!ys.length) return h + '<p class="empty">Couldn\'t read any P&amp;L.</p></section>';
+    var D = HIST.data, ys = D ? (D.years || []).slice().reverse() : [], y0 = ys[0], y1 = ys[1];
+    var cf = function (y) { return y.income - y.opexTotal - y.loans; };
+    var line = HIST.err ? "Couldn't load" : !D ? "Loading…" : !y0 ? "No P&amp;L found" : y0.year + (y0.months < 12 ? " thru " + MONTHS[y0.months - 1] : "") + ": cash flow " + money(Math.round(cf(y0))) + (y1 ? " · " + y1.year + ": " + money(Math.round(cf(y1))) : "");
+    var h = fold("hist", "Year over year", line).replace("<details ", '<details id="histCard" ') + '<p class="sub">Every P&amp;L we have. Operating costs keep the homes running; capital is rehab and buying costs, kept apart so it doesn\'t make a year look worse than it ran.</p>';
+    var end = "</div></details>";
+    if (HIST.err) return h + '<p class="err">' + esc(HIST.err) + "</p>" + end;
+    if (!D) return h + '<p class="empty">Loading past years…</p>' + end;
+    if (!ys.length) return h + '<p class="empty">Couldn\'t read any P&amp;L.</p>' + end;
     var cats = [];
     ys.forEach(function (y) { Object.keys(y.opex).forEach(function (k) { if (cats.indexOf(k) < 0) cats.push(k); }); });
     var capCats = [];
@@ -2571,7 +2662,7 @@
       "</tbody></table></div>";
     var R = D.reserves;
     if (R) h += '<p class="m" style="margin-top:10px">Rental reserve on the On market deals: <b>' + pctd(R.total) + "</b> of rent, your " + esc(R.from) + " average (repairs and upkeep " + pctd(R.repairs) + " + vacancy " + pctd(R.vacancy) + "). Vacancy counts months a home went without rent between rent months, at its usual rent.</p>";
-    return h + "</section>";
+    return h + end;
   }
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
@@ -2658,13 +2749,14 @@
     }
 
     // Pay-down order
-    h += '<section class="card fin"><h2>Pay-down order</h2><p class="sub">Highest rate first (the avalanche method): every extra dollar there saves the most interest. Includes the cards, partner loans and notes on the balance sheet. Loans without a known rate go last.</p>';
+    var o0 = order[0];
+    h += fold("paydown", "Pay-down order", !o0 ? "Nothing owed on file" : "First: " + esc(o0.name) + (o0.rate != null ? " at " + pct1(o0.rate) + (o0.rateEst ? " est." : "") : "") + " · " + money(o0.balance) + " owed") + '<p class="sub">Highest rate first (the avalanche method): every extra dollar there saves the most interest. Includes the cards, partner loans and notes on the balance sheet. Loans without a known rate go last.</p>';
     h += order.length ? '<ol class="payoff">' + order.map(function (o, i) {
       return "<li><span><b>" + esc(o.name) + "</b>" + (o.lender ? ' <span class="m">' + esc(o.lender) + "</span>" : "") + '<br><span class="m">' + money(o.balance) + " owed" + (o.interestPerMonth != null ? " · about " + money(o.interestPerMonth) + "/mo in interest" : "") + '</span></span><span class="r">' +
         (o.rate != null ? '<span class="pill ' + (i === 0 ? "neg" : "plain") + '">' + pct1(o.rate) + (o.rateEst ? " est." : "") + "</span>" : '<span class="pill mid">rate?</span>') + "</span></li>";
     }).join("") + "</ol>" : '<p class="empty">Add loan balances on the Owner Properties tab.</p>';
     if (order.length && order[0].rate != null) h += '<p class="m">Rule of thumb: an extra payment on ' + esc(order[0].name) + " earns a sure " + pct1(order[0].rate) + ". A new rental only beats that if its cash-on-cash clears about " + pct1(order[0].rate + 0.02) + " after reserves.</p>";
-    h += "</section>";
+    h += "</div></details>";
 
     // Reserves
     h += '<section class="card fin"><h2>Reserves</h2><p class="sub">' + F.RULES.RESERVE_MONTHS + " months of all-in costs (" + money(FIN.monthly) + "/mo with property tax spread over the year) plus " + money(F.RULES.RESERVE_PER_DOOR) + " a door for big replacements (" + FIN.doors + " doors).</p>" +
@@ -3079,7 +3171,7 @@
     var waiting = bills.filter(function (b) { return !b.status; });
     var colSel = function (name, val) { return '<select name="' + name + '" aria-label="House">' + '<option value="">House…</option>' + cols.map(function (c) { return "<option" + (c === val ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") + "</select>"; };
     var h = '<section class="card" id="billsCard"><div class="today-head"><div><h2>Utility bills</h2><p class="sub">Each bill is matched to a house by its account number. Posting one adds it to that house\'s cell in the Ops tab\'s utilities block (for the bill\'s month) and leaves a note on the cell.</p></div>' +
-      '<button type="button" class="act" data-scan>Scan Gmail now</button></div>';
+      '<div class="acts"><button type="button" class="act" data-scan>Scan Gmail now</button><button type="button" class="act" data-billadd aria-expanded="' + billAddOpen + '" aria-controls="billAddCard">Add a bill by hand</button></div></div>';
     if (U.error) h += '<p class="err">Couldn\'t load bills: ' + esc(U.error) + "</p>";
     h += '<p class="m scanline">' + (U.scanOn ? "Gmail is scanned every morning." : "The daily Gmail scan isn't on yet: run <b>installDailyBillScan</b> once in Apps Script (README).") +
       (U.lastScan ? " Last scan " + esc(U.lastScan) + ": " + esc(U.lastScanResult || "") + "." : "") + "</p>";
@@ -3117,16 +3209,26 @@
     }).join("") + "</details>";
     h += "</section>";
 
-    h += '<div class="grid2 even"><div><section class="card"><h2>Utility accounts</h2><p class="sub">Account number → house. The account number is all the scan needs to split a bill. Saved in the P&amp;L\'s <b>Owner Utility Accounts</b> tab.</p>' +
-      (accts.length ? '<div class="units">' + accts.map(function (a) { return '<div class="unit"><span><b>' + esc(a.utility || "Utility") + '</b><br><span class="m">Acct ' + esc(a.account) + "</span></span>" + '<span class="r">' + (a.column ? esc(a.column) : '<span class="pill mid">No house</span>') + "</span></div>"; }).join("") + "</div>" : '<p class="empty">No accounts yet.</p>') +
-      '<form class="fields" id="acctAdd" style="margin-top:14px"><label>Account #<input type="text" name="account" autocomplete="off"></label><label>Utility<input type="text" name="utility" placeholder="City Utilities" autocomplete="off"></label><label>House' + colSel("column", "") + '</label><label>&nbsp;<button type="submit" class="act primary" style="justify-content:center">Save account</button></label></form>' +
-      '<p class="m">Same account number again updates it. Bills already found for it get the house filled in.</p></section></div>';
-    h += '<div><section class="card"><h2>Add a bill by hand</h2><p class="sub">For paper bills, or autopays you only see on the bank statement.</p>' +
+    h += '<section class="card bill-add" id="billAddCard"' + (billAddOpen ? "" : " hidden") + '><div class="today-head"><div><h2>Add a bill by hand</h2><p class="sub">For paper bills, or autopays you only see on the bank statement.</p></div><button type="button" class="act" data-billadd>Close</button></div>' +
       (accts.length ? '<form class="fields" id="billAdd"><label class="wide">Account<select name="account">' + accts.map(function (a) { return '<option value="' + esc(a.account) + '">' + esc((a.column || "No house") + " · " + (a.utility || "") + " · " + a.account) + "</option>"; }).join("") + "</select></label>" +
         '<label>Amount<input type="text" name="amount" inputmode="decimal" autocomplete="off"></label><label>Bill date<input type="date" name="date"></label><label>&nbsp;<button type="submit" class="act primary" style="justify-content:center">Add bill</button></label></form>'
-        : '<p class="empty">Add an account first.</p>') + "</section></div></div>";
+        : '<p class="empty">Add an account first.</p>') + "</section>";
+    h += '<section class="card"><h2>Utility accounts</h2><p class="sub">Account number → house. The account number is all the scan needs to split a bill. Saved in the P&amp;L\'s <b>Owner Utility Accounts</b> tab.</p>' +
+      (accts.length ? '<div class="units">' + accts.map(function (a) { return '<div class="unit"><span><b>' + esc(a.utility || "Utility") + '</b><br><span class="m">Acct ' + esc(a.account) + "</span></span>" + '<span class="r">' + (a.column ? esc(a.column) : '<span class="pill mid">No house</span>') + "</span></div>"; }).join("") + "</div>" : '<p class="empty">No accounts yet.</p>') +
+      '<form class="fields" id="acctAdd" style="margin-top:14px"><label>Account #<input type="text" name="account" autocomplete="off"></label><label>Utility<input type="text" name="utility" placeholder="City Utilities" autocomplete="off"></label><label>House' + colSel("column", "") + '</label><label>&nbsp;<button type="submit" class="act primary" style="justify-content:center">Save account</button></label></form>' +
+      '<p class="m">Same account number again updates it. Bills already found for it get the house filled in.</p></section>';
     return h;
   }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-billadd]");
+    if (!b) return;
+    billAddOpen = !billAddOpen;
+    var c = $("billAddCard"); if (!c) return;
+    c.hidden = !billAddOpen;
+    [].forEach.call(document.querySelectorAll("[data-billadd][aria-expanded]"), function (x) { x.setAttribute("aria-expanded", String(billAddOpen)); });
+    if (billAddOpen) { c.scrollIntoView({ block: "nearest", behavior: still() ? "auto" : "smooth" }); var f = c.querySelector("select, input"); if (f) f.focus({ preventScroll: true }); }
+    else { var o = document.querySelector("[data-billadd][aria-expanded]"); if (o) o.focus(); }
+  });
   var busy = function (b, txt) { var was = b.textContent; b.disabled = true; b.textContent = txt; return function () { b.disabled = false; b.textContent = was; }; };
   document.addEventListener("click", function (e) {
     var t = e.target; if (!t.closest) return;
@@ -3714,7 +3816,8 @@
   });
 
   // A refresh after a save keeps your place on the page instead of jumping to the top.
-  function paint(d) { var y = window.scrollY; render(d); if (tab === "deals" && dealsSub === "market") openMarket(); if (tab === "money") loadHist(); if (tab === "growth") loadHealth(); if (tab === "taxes") loadTax(); if (autoOpen) window.FundTexts.open(); window.scrollTo(0, y); }
+  function paint(d) { var y = window.scrollY; render(d); if (tab === "deals" && dealsSub === "market") openMarket(); if (tab === "money") loadHist(); if (tab === "growth") loadHealth(); if (tab === "taxes") loadTax(); if (autoOpen) window.FundTexts.open(); window.scrollTo(0, y); if (!painted) { painted = true; if (tab === "money") restoreMScroll(); } }
+  var painted = false;
 
   // The page opens on the numbers saved from the last visit while fresh ones load, so it's never
   // blank and a dropped connection doesn't lock you out. Saved numbers are look-only: rows may have moved.
