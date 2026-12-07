@@ -178,7 +178,7 @@
     if (id === "deals" && dealsSub === "market") openMarket();
     if (id === "money") { loadHist(); plInit(); restoreMScroll(); }
     if (id === "growth") loadHealth();
-    if (id === "taxes") loadTax();
+    if (id === "taxes") loadTax(TAX.data ? TAX.year : 0); // fresh from the sheets every time the tab opens
   }
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest(".tabs [data-tab]");
@@ -2687,7 +2687,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-08a"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-08b"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -3039,10 +3039,13 @@
       '<button type="button" class="act" data-tax-print>Print or save as PDF</button>' +
       '<button type="button" class="act" data-tax-email>Email Derrick</button>' +
       '<button type="button" class="act" data-tax-reload>Refresh</button></div>' +
-      '<p class="m">Email Derrick opens a draft in your mail app; you review and send it.</p></section>';
-    var mail = taxMail();
-    h += '<section class="card" id="taxPreview"><div class="today-head"><div><h2>The email to Derrick</h2><p class="sub">What Email Derrick puts in the draft: context first, then the numbers and what\'s still coming. Plain text, so it pastes straight into Gmail.</p></div>' +
-      '<button type="button" class="act" data-tax-copy>Copy</button></div>' +
+      '<p class="m">' + taxStatus(P) + " Email Derrick is built fresh from the sheets each time this tab opens; it only opens a Gmail draft, and you send it.</p></section>";
+    h += inputsCard(P);
+    var mail = taxMail(), gmail = "https://mail.google.com/mail/?view=cm&fs=1&to=" + encodeURIComponent(mail.to) + (mail.cc.length ? "&cc=" + encodeURIComponent(mail.cc.join(",")) : "") +
+      "&su=" + encodeURIComponent(mail.subject) + "&body=" + encodeURIComponent(mail.body);
+    h += '<section class="card" id="taxPreview"><div class="today-head"><div><h2>The email to Derrick</h2><p class="sub">' + taxStatus(P) + " To " + esc(mail.to || "Derrick (add him under People as Accountant)") + (mail.cc.length ? ", cc " + esc(mail.cc.join(", ")) : "") +
+      ". P&amp;L totals, sales and gains, interest to Sam, the context notes, then the Inputs: values for what's in, and what's still coming. Plain text.</p></div>" +
+      '<div class="acts"><button type="button" class="act" data-tax-copy>Copy</button><a class="act primary" href="' + esc(gmail) + '" target="_blank" rel="noopener"' + (mail.to ? "" : ' aria-disabled="true"') + ">Open in Gmail</a></div></div>" +
       '<textarea id="taxPreviewText" class="tax-preview" readonly rows="16" aria-label="Email to Derrick">' + esc(mail.body) + "</textarea></section>";
 
     h += '<section class="card" id="taxMissing"><h2>Still missing or to check</h2><p class="sub">Tap Fix to take care of it here. Things that live in the P&amp;L itself open the sheet at the right spot.</p>' + (P.missing.length ? '<ul class="notes tax-missing">' + P.missing.map(function (m, i) {
@@ -3109,6 +3112,27 @@
       }).join("") + "</ul>" : '<p class="empty">Nothing added for ' + TAX.year + " yet.</p>") + taxAddForm({}) + "</section>";
     return h + "</div>";
   }
+  // "Ready to send" or "N items still coming", with a mark so it doesn't rest on color alone.
+  function taxStatus(P) {
+    var s = window.FundTax.inputStatus(P);
+    return '<span class="tax-status ' + (s.ready ? "ready" : "open") + '" role="status"><span aria-hidden="true">' + (s.ready ? "✓" : "○") + "</span> " + esc(s.text) + ".</span>";
+  }
+  // Inputs: what Derrick still needs from us and the bank (Owner Tax Items rows of kind Input). Waiting ones first.
+  function inputsCard(P) {
+    var D = TAX.data, list = P.inputs.slice().sort(function (a, b) { return (a.status === "Waiting" ? 0 : 1) - (b.status === "Waiting" ? 0 : 1); });
+    var pill = { Waiting: "mid", Received: "pos", "N/A": "plain" };
+    var val = function (v) { return v === "" || v == null ? "" : typeof v === "number" ? v.toFixed(2) : String(v); };
+    return '<section class="card" id="taxInputs"><div class="today-head"><div><h2>Inputs</h2><p class="sub">What Derrick needs from us and the bank. Mark each one Received with its value, or N/A. ' +
+      "Only rows not Received show under Still coming in the email. Kept on the " + taxLink("Owner Tax Items tab", "Owner Tax Items") + " (Kind = Input).</p></div>" + taxStatus(P) + "</div>" +
+      (D.seedError ? '<p class="err">Couldn\'t set up the Inputs list: ' + esc(D.seedError) + "</p>" : "") +
+      (list.length ? '<ul class="tax-inputs">' + list.map(function (i) {
+        return '<li><form class="ti-row" data-tax-input="' + esc(i.ref) + '"><div class="ti-main"><b>' + esc(i.item) + '</b><span class="m"><span class="pill ' + (pill[i.status] || "mid") + '">' + (i.status === "Received" ? "✓ " : "") + esc(i.status) + "</span> " +
+          esc(i.who || "") + (i.note ? " · " + esc(i.note) : "") + (i.link ? ' · <a href="' + esc(i.link) + '" target="_blank" rel="noopener">source</a>' : "") + "</span></div>" +
+          '<div class="ti-edit"><label>Status<select name="status">' + ["Waiting", "Received", "N/A"].map(function (s) { return "<option" + (s === i.status ? " selected" : "") + ">" + s + "</option>"; }).join("") + "</select></label>" +
+          '<label>Value<input type="text" name="value" value="' + esc(val(i.value)) + '" autocomplete="off" placeholder="Amount or answer"></label>' +
+          '<button type="submit" class="act">Save</button></div></form></li>';
+      }).join("") + "</ul>" : '<p class="empty">No inputs for ' + TAX.year + ". Add rows of kind Input on the Owner Tax Items tab.</p>") + "</section>";
+  }
   function taxDone(msg) { toast(msg); TAX.open = -1; TAX.data = null; loadTax(TAX.year); }
   // A failed save says so in the form itself (and a toast), so it can't pass unnoticed.
   function taxFail(btn, err) {
@@ -3155,14 +3179,7 @@
         .withFailureHandler(function (err) { TAX.saving = false; drawTax(); toast(errText(err)); }).saveTaxPackage(TAX.year, S.rows, S.heads);
       return;
     }
-    if (t.closest("[data-tax-email]") && TAX.pkg) {
-      var M = taxMail();
-      // Only this session's save is sure to match the numbers in the email.
-      if (!TAX.saved) toast("Tap Save to the P&L first, so the email links to today's numbers.");
-      location.href = "mailto:" + encodeURIComponent(M.to) + "?" + (M.cc.length ? "cc=" + encodeURIComponent(M.cc.join(",")) + "&" : "") +
-        "subject=" + encodeURIComponent(M.subject) + "&body=" + encodeURIComponent(M.body);
-      return;
-    }
+    if (t.closest("[data-tax-email]") && TAX.pkg) { taxJump("taxPreview"); return; } // the preview is the email: copy it or open it in Gmail
     if (t.closest("[data-tax-copy]")) {
       var ta = $("taxPreviewText"), done = function () { toast("Copied. Paste it into Gmail."); };
       if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(ta.value).then(done, function () { ta.select(); document.execCommand("copy"); done(); });
@@ -3173,7 +3190,7 @@
     if (del && window.confirm("Remove this item?")) taxRun(del, "removeTaxItem", [+del.getAttribute("data-tax-del")], "Removed.");
   });
   document.addEventListener("submit", function (e) {
-    var f = e.target.closest && e.target.closest("[data-tax-add], [data-tax-fixform]");
+    var f = e.target.closest && e.target.closest("[data-tax-add], [data-tax-fixform], [data-tax-input]");
     if (!f) return;
     e.preventDefault();
     var b = f.querySelector("button[type=submit]");
@@ -3182,6 +3199,14 @@
   function taxSubmit(f, b) {
     // namedItem, not elements[n]: a field named "item" would return the collection's item() method instead.
     var g = function (n) { var el = f.elements.namedItem(n); return el ? el.value.trim() : ""; };
+    if (f.hasAttribute("data-tax-input")) {
+      // Keeps the page up while it reloads, so the list doesn't blank out under your thumb.
+      b.disabled = true; b.textContent = "Saving…";
+      FundAPI.run.withSuccessHandler(function () { toast("Saved. The email is updated."); loadTax(TAX.year); })
+        .withFailureHandler(function (err) { b.textContent = "Save"; taxFail(b, err); })
+        .setTaxInput({ ref: +f.getAttribute("data-tax-input"), status: g("status"), value: g("value") });
+      return;
+    }
     if (f.hasAttribute("data-tax-add")) return taxRun(b, "addTaxItem", [{ year: TAX.year, kind: g("kind"), item: g("item"), amount: g("amount"), who: g("who"), date: g("date"), link: g("link"), note: g("note") }], "Added.");
     var kind = f.getAttribute("data-tax-fixform");
     var list = [].filter.call(f.elements, function (el) { return /^b:/.test(el.name) && el.value.trim(); }).map(function (el) { return { name: el.name.slice(2), item: el.name.slice(2), balance: el.value.trim(), amount: el.value.trim() }; });

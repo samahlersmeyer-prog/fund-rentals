@@ -164,8 +164,35 @@ assert.ok(/is net cash to the Fund, not the gain/.test(C));
 assert.ok(/Open, to confirm with Jack: 2030-02-05/.test(C));
 assert.ok(/- Ops!C9 \(Oak St, Mar\): \$500 judgment collection\./.test(C));
 assert.ok(/- Elm Ave sat empty from May \(not sold\)/.test(C));
-assert.ok(E.indexOf("Context for Derrick:") < E.indexOf("The numbers:") && E.indexOf("The numbers:") < E.indexOf("Still coming:"), "context above the numbers");
-assert.ok(R7.missing.every((m) => E.slice(E.indexOf("Still coming:")).indexOf(m.text) > 0), "every open item is in Still coming");
+assert.ok(E.indexOf("P&L totals as entered") < E.indexOf("Context for Derrick:"), "totals, then context");
+assert.ok(/Ops tab, rentals:\n- Rent: \$/.test(E), "totals by section");
+assert.ok(E.indexOf("Still coming:") < 0, "no Inputs, no Still coming list (the page's checks aren't the email's)");
+
+// Inputs: Still coming lists only Inputs not Received (or N/A); received ones show their value instead.
+const d8 = base();
+d8.items.push({ kind: "Input", item: "Dec 31 checking balance", who: "Bank", status: "Received", value: 1234.5, note: "", link: "" },
+  { kind: "Input", item: "Roof holdback", who: "Sam", status: "Received", value: "refunded", note: "check came 1/9", link: "" },
+  { kind: "Input", item: "Lender statement", who: "Bank", status: "Waiting", value: "", note: "", link: "" },
+  { kind: "Input", item: "Debt forgiveness", who: "Sam", status: "N/A", value: "", note: "", link: "" });
+d8.sales = { url: "u", rows: [["Sales"], ["Cash back is not the gain."], ["Line", "1 Elm St", "Source / note"], ["Type", "Rental", ""], ["Sale price", "$100,000"],
+  ["Gain on the sale", "$25,000"], ["Each owner's 50% share of gain", "$12,500"], ["Loan payoff at closing", "$60,000"], ["Cash received in bank", "$35,000"], [], ["OPEN FOR DERRICK"], ["1", "Elm: depreciation."]] };
+const R8 = T.build(d8), E8 = T.emailBody(R8, {}, "Sam"), still = E8.slice(E8.indexOf("Still coming:"));
+assert.ok(R8.items.every((i) => i.kind !== "Input"), "Inputs stay out of Added by hand");
+assert.ok(/Still coming:\n- Lender statement \(Bank\)$/m.test(still) && !/checking|holdback|forgiveness/.test(still), still);
+assert.ok(/- Dec 31 checking balance: \$1,234\.50/.test(E8) && /- Roof holdback: refunded \(check came 1\/9\)/.test(E8) && /- Debt forgiveness: not applicable/.test(E8), "received show values");
+assert.strictEqual(T.inputStatus(R8).text, "1 item still coming");
+d8.items[d8.items.length - 2].status = "Received";
+assert.strictEqual(T.inputStatus(T.build(d8)).text, "Ready to send");
+assert.ok(/Sales and gains \(from the Sales tab; estimate — Derrick computes final\):/.test(E8), "labelled estimate");
+assert.ok(/1 Elm St: Rental\n- Sale price: \$100,000\n- Gain on the sale: \$25,000\n- Each owner's 50% share of gain: \$12,500\n- Cash back \(not the gain\): Loan payoff at closing \$60,000; Cash received in bank \$35,000/.test(E8), "sheet labels and figures");
+assert.ok(/Open for Derrick \(Sales tab\):\n- Elm: depreciation\./.test(E8));
+assert.ok(!/Sale: 9 Old Ave/.test(E8), "with a Sales tab, sales come from it only");
+// No number is typed into the email template: its source has no dollar amounts or 3+ digit literals.
+["emailBody", "salesLines", "totalsLines", "context"].forEach(function (f) {
+  const src = require("fs").readFileSync(__dirname + "/../dashboard/tax.js", "utf8"), at = src.indexOf("function " + f + "(");
+  const body = src.slice(at, src.indexOf("\n  }\n", at)).replace(/\b(1065|1098|1099)s?\b/g, "form"); // form names, not figures
+  assert.ok(!/\$\s?\d/.test(body.replace(/"\$"/g, "")) && !/[^\w.]\d{3,}/.test(body), f + " has a hand-typed number");
+});
 assert.ok(!R7.flips.some((h) => /Old Ave/.test(h.name)), "a rental sale isn't a flip");
 
 // sales(): the P&L's Sales tab, picked by label. Made-up sales only (public repo).

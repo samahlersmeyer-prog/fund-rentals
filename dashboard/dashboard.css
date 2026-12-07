@@ -846,6 +846,20 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
 .tax-f input { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; font: 16px var(--sans); background: var(--surface); color: var(--ink); min-width: 0; }
 .tax-f input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .tax-missing .tax-add { margin: 10px 0 4px; }
+/* Inputs (Taxes) */
+.tax-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; padding: 6px 12px; border-radius: 999px; font-size: 14px; }
+.tax-status.ready { background: var(--pos-soft); color: var(--pos); }
+.tax-status.open { background: var(--amber-soft); color: var(--amber); }
+.tax-inputs { list-style: none; margin: 0; padding: 0; }
+.tax-inputs li { border-top: 1px solid var(--line); padding: 12px 0; }
+.ti-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.ti-row .ti-main { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ti-edit { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.ti-edit label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.ti-edit input, .ti-edit select { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; background: var(--surface); min-height: 40px; }
+.ti-edit input { width: 170px; }
+#taxPreview .acts { margin: 0; }
+a.act[aria-disabled=true] { opacity: .5; pointer-events: none; }
 /* Sales & gains (Taxes) */
 .tax-sales .tax-est { color: var(--amber); }
 .tax-sales th, .tax-sales td { white-space: normal; min-width: 96px; }
