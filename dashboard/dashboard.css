@@ -12,6 +12,8 @@
   --r-lg: 16px; --r-md: 12px; --r-sm: 9px;
   --lift: 0 1px 0 rgba(21,26,51,.04), 0 8px 24px -12px rgba(21,26,51,.12);
   --pad: max(16px, env(safe-area-inset-left));
+  --dur-tap: 120ms; --dur-micro: 180ms; --dur-move: 300ms;
+  --ease-out: cubic-bezier(.2,.8,.2,1); --ease-in: cubic-bezier(.4,0,1,1); --ease-spring: cubic-bezier(.34,1.56,.64,1);
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -501,6 +503,47 @@ details.auto-box #textsBox > .card, details.auto-box #textsBox section.card { bo
 .subnav .badge { font-size: 11px; font-weight: 700; min-width: 18px; padding: 1px 6px; border-radius: 999px; background: var(--brass); color: var(--navy); }
 .subnav button[aria-pressed=true] .badge { background: #fff; }
 @media (max-width: 760px) { .subnav { top: 0; } }
+
+/* Money: four views under a sticky tab strip. Selected is filled and bold, not just a color change. */
+.msubnav button[aria-selected=true] { background: var(--brand); color: #fff; font-weight: 700; box-shadow: inset 0 -2px 0 var(--brass); }
+.msubnav button[aria-selected=true] .badge { background: #fff; }
+.msubnav button { white-space: nowrap; padding-left: 4px; padding-right: 4px; }
+@media (max-width: 420px) { .msubnav button { font-size: 13px; gap: 4px; } }
+.msubnav { box-shadow: 0 6px 14px -12px rgba(21,26,51,.35); }
+.msub-view[hidden] { display: none; }
+.msub-view { animation: mIn var(--dur-move) var(--ease-out); }
+@keyframes mIn { from { opacity: 0; transform: translateY(6px); } }
+@keyframes mFade { from { opacity: 0; } }
+
+/* P&L table: label column stays put, edges fade while more months sit past them */
+.tbl-edge { position: relative; }
+.tbl-edge::before, .tbl-edge::after { content: ""; position: absolute; top: 0; bottom: 0; width: 28px; pointer-events: none; opacity: 0; transition: opacity var(--dur-micro) var(--ease-out); z-index: 2; }
+.tbl-edge::after { right: -20px; background: linear-gradient(to right, rgba(255,255,255,0), var(--surface)); }
+.tbl-edge.more-r::after { opacity: 1; }
+/* the label column sticks inside the scroller's 20px padding; its shadow fills that gap so months don't peek out beside it */
+.tbl-edge th:first-child, .tbl-edge td:first-child { z-index: 1; }
+.tbl-edge th:first-child::before, .tbl-edge td:first-child::before { content: ""; position: absolute; top: 0; bottom: 0; left: -20px; width: 20px; background: var(--surface); }
+.tbl-edge th:first-child::after, .tbl-edge td:first-child::after { content: ""; position: absolute; top: 0; bottom: 0; right: -10px; width: 10px; background: linear-gradient(to right, rgba(21,26,51,.12), rgba(21,26,51,0)); opacity: 0; transition: opacity var(--dur-micro) var(--ease-out); pointer-events: none; }
+.tbl-edge.more-l th:first-child::after, .tbl-edge.more-l td:first-child::after { opacity: 1; }
+.o-pl .tbl-wrap { overscroll-behavior-x: contain; }
+
+/* Cards that fold to one line (Pay-down order, Year over year) */
+details.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; min-height: 44px; margin: -4px 0; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary h2 { margin: 0; }
+.fold-h { flex: 1; min-width: 0; }
+.fold-sum { display: block; color: var(--muted); font-size: 14px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+details.fold[open] .fold-sum { display: none; }
+details.fold .chev { flex: none; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-3px) rotate(45deg); transition: transform var(--dur-micro) var(--ease-out); }
+details.fold[open] .chev { transform: translateY(2px) rotate(225deg); }
+details.fold[open] > .fold-body { margin-top: 12px; animation: mIn var(--dur-micro) var(--ease-out); }
+.bill-add:not([hidden]) { animation: mIn var(--dur-micro) var(--ease-out); }
+#billsCard .today-head .acts { margin: 0; flex-wrap: wrap; justify-content: flex-end; }
+/* Reduced motion: no slides or turns, just a short fade so the change still registers */
+@media (prefers-reduced-motion: reduce) {
+  .msub-view, details.fold[open] > .fold-body, .bill-add:not([hidden]) { animation: mFade var(--dur-micro) linear !important; }
+  details.fold .chev { transition: none; }
+}
 details.paid-fold { border-top: 1px solid var(--line); margin-top: 4px; }
 details.paid-fold > summary { list-style: none; cursor: pointer; padding: 12px 0; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 details.paid-fold > summary::-webkit-details-marker { display: none; }
