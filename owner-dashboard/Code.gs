@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-06d';
+const CODE_VERSION = '2026-12-06e';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -3583,8 +3583,10 @@ function readRent_(ss) {
   const tz = Session.getScriptTimeZone();
   const day = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : String(x || ''));
   const month = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM') : String(x || '').trim().slice(0, 7));
+  // The month as the sheet shows it: a "2026-11" that Sheets turned into a date would read as Oct 31 in another time zone.
+  const shown = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getDisplayValues();
   return sh.getRange(2, 1, sh.getLastRow() - 1, RENT_HEAD.length).getValues().map((r, i) => ({
-    row: rowRef_(RENT_TAB, i + 2, r), month: month(r[0]), unitId: String(r[1] || '').trim(), unit: String(r[2] || ''), tenant: String(r[3] || ''),
+    row: rowRef_(RENT_TAB, i + 2, r), month: /^\d{4}-\d{2}/.test(shown[i][0]) ? shown[i][0].slice(0, 7) : month(r[0]), unitId: String(r[1] || '').trim(), unit: String(r[2] || ''), tenant: String(r[3] || ''),
     amount: num_(r[4]), paidOn: day(r[5]), kind: String(r[6] || 'Rent'), method: String(r[7] || ''), note: String(r[8] || ''), ref: String(r[9] || ''),
   })).filter((x) => x.month);
 }
@@ -3685,7 +3687,7 @@ function saveRentPlan(x) {
   const amount = x.amount === '' || x.amount == null ? '' : num_(x.amount);
   let sh = ss.getSheetByName(PLAN_TAB);
   if (!sh) { sh = ss.insertSheet(PLAN_TAB); sh.appendRow(PLAN_HEAD); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); sh.getRange('E:E').setNumberFormat('@'); }
-  sh.appendRow([x.month, u.id, u.name, cellText_(String(x.tenant || '').slice(0, 80)), promised, amount, cellText_(String(x.note || '').slice(0, 300)),
+  sh.appendRow(["'" + x.month, u.id, u.name, cellText_(String(x.tenant || '').slice(0, 80)), promised ? "'" + promised : '', amount, cellText_(String(x.note || '').slice(0, 300)),
     Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'), ownerName_(email)]);
   return true;
 }
@@ -3703,7 +3705,7 @@ function markRentPaid(x) {
   const month = /^\d{4}-\d{2}$/.test(String(x.month || '')) ? x.month : Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM');
   const method = ['Venmo', 'Zelle', 'Check', 'Cash', 'Innago', 'Other'].indexOf(x.method) >= 0 ? x.method : 'Other';
   const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  rentSheet_(ss).appendRow([month, u.id, u.name, cellText_(String(x.tenant || '').slice(0, 80)), amount, x.paidOn || today, 'Rent', method, cellText_(String(x.note || '').slice(0, 200)), 'manual:' + ownerName_(email), today]);
+  rentSheet_(ss).appendRow(["'" + month, u.id, u.name, cellText_(String(x.tenant || '').slice(0, 80)), amount, x.paidOn || today, 'Rent', method, cellText_(String(x.note || '').slice(0, 200)), 'manual:' + ownerName_(email), today]);
   return true;
 }
 
