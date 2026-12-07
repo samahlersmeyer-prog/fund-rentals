@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-07a';
+const CODE_VERSION = '2026-12-07b';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -4060,7 +4060,7 @@ function readTaxItems_(ss, year) {
     ref: rowRef_(TAX_TAB, i + 2, r), year: Number(r[0]) || 0, kind: String(r[1] || ''), item: String(r[2] || '').trim(),
     amount: r[3] === '' ? null : num_(r[3]), date: cellDate_(r[4]), who: String(r[5] || ''), link: String(r[6] || ''),
     note: String(r[7] || ''), by: String(r[8] || ''),
-  })).filter((x) => x.item && x.year === Number(year));
+  })).filter((x) => x.item && x.year === Number(year)).map((x) => Object.assign(x, { link: /^https?:\/\//i.test(x.link) ? x.link : '' }));
 }
 
 /** The Owner Loans tab (Sam's loans to the Fund): each loan, and the interest ledger (accrued and paid, by date). */
@@ -4068,7 +4068,13 @@ function readOwnerLoans_(ss) {
   const sh = ss.getSheetByName('Owner Loans');
   if (!sh) return null;
   const v = sh.getDataRange().getValues();
-  const day = (x) => { if (x instanceof Date) return ymd_(x); const d = new Date(String(x || '')); return isNaN(d) ? String(x || '') : ymd_(d); };
+  const day = (x) => {
+    if (x instanceof Date) return ymd_(x);
+    const t = String(x || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10); // parsed as UTC it would land a day early here
+    const d = new Date(t);
+    return isNaN(d) ? t : ymd_(d);
+  };
   const at = (first, second) => v.findIndex((r) => String(r[0]).trim() === first && String(r[1]).trim() === second);
   const out = { loans: [], ledger: [], url: sh.getParent().getUrl().replace(/\/edit.*$/, '') + '/edit#gid=' + sh.getSheetId() };
   let r = at('Loan', 'Date lent');
@@ -4102,8 +4108,8 @@ function getTaxData(year) {
     pnl: book ? { name: book.getName(), url: book.getUrl(), id: book.getId(), packageGid: tab ? tab.getSheetId() : null } : null,
     blocks: book ? T(() => pnlBlocks_(book.getSheets(), true)) : [],
     allocate: book ? T(() => readToAllocate_(book).length) : 0,
-    holdings: T(() => readHoldings_(ss).rows),
-    balanceSheet: T(() => readBalanceSheet_(ss).rows),
+    holdings: T(() => { const h = readHoldings_(ss); if (h.error) throw new Error(h.error); return h.rows; }),
+    balanceSheet: T(() => { const b = readBalanceSheet_(ss); if (b.error) throw new Error(b.error); return b.rows; }),
     cash: T(() => readBalances_(ss)),
     projects: T(() => readProjects_(ss, true)),
     // Fund homes only: Highgate (Sam's dad's) is in Owner Tenants but its deposits aren't the Fund's.
@@ -4128,7 +4134,8 @@ function addTaxItem(x) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    taxSheet_(pnl_()).appendRow([year, x.kind, item, amount, date, String(x.who || '').slice(0, 60), link, String(x.note || '').slice(0, 500), ownerName_(email), ymd_(new Date())]);
+    const safe = (t) => String(t || '').replace(/^[=+@-]/, "'$&"); // typed text never runs as a formula
+    taxSheet_(pnl_()).appendRow([year, x.kind, safe(item), amount, date, safe(String(x.who || '').slice(0, 60)), link, safe(String(x.note || '').slice(0, 500)), ownerName_(email), ymd_(new Date())]);
   } finally { lock.releaseLock(); }
   return true;
 }
@@ -4171,7 +4178,8 @@ function saveTaxPackage(year, rows, heads) {
     sh.clear();
     if (sh.getMaxColumns() < width) sh.insertColumnsAfter(sh.getMaxColumns(), width - sh.getMaxColumns());
     const rng = sh.getRange(1, 1, grid.length, width);
-    rng.setValues(grid).setNumberFormat('$#,##0.00;($#,##0.00)').setFontFamily('Arial').setFontSize(10).setVerticalAlignment('top');
+    rng.setNumberFormats(grid.map((r) => r.map((x) => (typeof x === 'number' ? '$#,##0.00;($#,##0.00)' : '@'))));
+    rng.setValues(grid).setFontFamily('Arial').setFontSize(10).setVerticalAlignment('top');
     (heads || []).forEach((h) => { const n = Number(h); if (n >= 1 && n <= grid.length) sh.getRange(n, 1, 1, width).setFontWeight('bold'); });
     sh.getRange(1, 1).setFontSize(14);
     sh.setColumnWidth(1, 260);

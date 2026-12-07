@@ -2565,7 +2565,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-07a"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-07b"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -2799,33 +2799,34 @@
   // The server reads the year's P&L and records (getTaxData); tax.js works out the totals and the missing list.
   // "Save to the P&L" writes it to a "Tax package YEAR" tab there (Excel/PDF downloads come from that tab).
   // "Email Derrick" only opens an email in your mail app: nothing is sent until you press send.
-  var TAX = { year: 0, data: null, pkg: null, loading: false, err: "", saved: null, saving: false };
+  var TAX = { year: 0, data: null, pkg: null, loading: false, err: "", saved: null, saving: false, want: 0 };
   function loadTax(year) {
-    if (TAX.loading || (TAX.data && !year && !TAX.err)) return;
+    if (TAX.loading) { if (year) TAX.want = year; return; } // a year picked mid-load is loaded right after
+    if (TAX.data && !year && !TAX.err) return;
     TAX.loading = true; TAX.err = ""; drawTax();
     FundAPI.run.withSuccessHandler(function (r) {
       TAX.loading = false; TAX.data = r; TAX.year = r.year; TAX.saved = null;
-      try { TAX.pkg = window.FundTax.build(r); } catch (e) { TAX.pkg = null; TAX.err = "Couldn't build the package: " + e.message; }
+      try { TAX.pkg = window.FundTax.build(r); } catch (e) { TAX.pkg = null; TAX.err = "Couldn't build the organizer: " + e.message; }
       drawTax();
-    }).withFailureHandler(function (e) { TAX.loading = false; TAX.err = errText(e); drawTax(); }).getTaxData(year || TAX.year || 0);
+      if (TAX.want && TAX.want !== r.year) { var w = TAX.want; TAX.want = 0; loadTax(w); } else TAX.want = 0;
+    }).withFailureHandler(function (e) { TAX.loading = false; TAX.want = 0; TAX.err = errText(e); drawTax(); }).getTaxData(year || TAX.year || 0);
   }
   function drawTax() { var el = $("taxCard"); if (el) el.outerHTML = taxCard(); }
   function taxCard() {
     var D = TAX.data, P = TAX.pkg;
     var h = '<div id="taxCard">';
     var years = D ? D.years : [];
-    h += '<section class="card kpi-card tax-head"><div class="today-head"><div><h2>Year-end taxes</h2><p class="sub">Everything Derrick needs for the 1065 and our K-1s, pulled from the P&amp;L and the records. ' +
-      "The list below is what he asked for in past years that we don't have yet.</p></div>" +
+    h += '<section class="card kpi-card tax-head"><div class="today-head"><div><h2>Year-end organizer for Derrick</h2><p class="sub">Our P&amp;L totals as entered, plus the documents and answers Derrick needs for the 1065 and our K-1s. ' +
+      "These are bookkeeping totals, not tax figures: Derrick decides how each is treated.</p></div>" +
       (years.length ? '<label class="tax-year">Tax year <select data-tax-year>' + years.slice().reverse().map(function (y) { return '<option value="' + y + '"' + (y === TAX.year ? " selected" : "") + ">" + y + "</option>"; }).join("") + "</select></label>" : "") + "</div>";
     if (TAX.err) h += '<p class="err">' + esc(TAX.err) + "</p>";
     if (!D || !P) return h + (TAX.err ? "" : '<p class="empty">' + (TAX.loading ? "Reading the " + (TAX.year || "") + " P&amp;L and records…" : "Open this tab to load.") + "</p>") + "</section></div>";
     var T = P.totals;
     h += '<section class="kpis">' +
-      kpi("Rent", money(T.income), P.monthsIn < 12 ? "Jan–" + MONTHS[P.monthsIn - 1] + " entered" : "Full year") +
-      kpi("Operating costs", money(T.opsCost), "Loan payments are principal + interest") +
-      kpi("Net before depreciation", money(T.net), "Derrick adds depreciation and the interest split") +
-      kpi("Capital", money(T.capCost), "Rehab, buying costs, flip carrying costs") +
-      kpi("Interest paid to Sam", P.samLoans ? money(P.samLoans.interestPaid) : "—", P.samLoans ? money(P.samLoans.principal) + " still owed to him" : "Owner Loans tab not read") +
+      kpi("Rent (rentals)", money(T.income), P.through) +
+      kpi("Loan payments", money(T.loans), "Principal + interest; the 1098s split them") +
+      kpi("Other operating costs", money(T.other), "Taxes, insurance, utilities, repairs") +
+      kpi("Interest paid to Sam", P.samLoans ? money(P.samLoans.interestPaid) : "—", P.samLoans ? P.samLoans.paid.length + " payments on the Owner Loans tab" : "Owner Loans tab not read") +
       "</section>";
     var needN = P.missing.filter(function (m) { return m.lvl === "need"; }).length;
     h += '<div class="tax-acts">' +
@@ -2834,57 +2835,58 @@
       '<button type="button" class="act" data-tax-print>Print or save as PDF</button>' +
       '<button type="button" class="act" data-tax-email>Email Derrick</button>' +
       '<button type="button" class="act" data-tax-reload>Refresh</button></div>' +
-      '<p class="m">' + (needN ? needN + " thing" + (needN > 1 ? "s" : "") + " still needed before it goes to Derrick. " : "Nothing missing. ") +
-      "Email Derrick opens a draft in your mail app with the highlights and the link; you review and send it.</p></section>";
+      '<p class="m">' + (needN ? needN + " thing" + (needN > 1 ? "s" : "") + " still needed before it goes to Derrick. " : "Nothing needed; clear the checks below too. ") +
+      "Email Derrick opens a draft in your mail app; you review and send it.</p></section>";
 
-    // What's missing
     h += '<section class="card"><h2>Still missing or to check</h2>' + (P.missing.length ? '<ul class="notes">' + P.missing.map(function (m) {
       return '<li><span class="dot ' + (m.lvl === "need" ? "neg" : "mid") + '"></span><span>' + esc(m.text) + (m.where ? '<br><span class="m">Fix in: ' + esc(m.where) + "</span>" : "") + "</span></li>";
     }).join("") + "</ul>" : '<p class="empty">Nothing. Save it to the P&amp;L and email Derrick.</p>') + "</section>";
 
-    // By home
     var cell = function (v) { return "<td>" + (v ? money(Math.round(v)) : "—") + "</td>"; };
-    h += '<section class="card"><h2>Income and operating costs by home</h2><p class="sub">From the ' + (D.pnl ? '<a href="' + esc(D.pnl.url) + '" target="_blank" rel="noopener">' + esc(D.pnl.name) + "</a>" : "P&amp;L") +
-      ". Deposits are tenants' money, so they're kept out of rent.</p><div class=\"tbl-wrap\"><table><thead><tr><th>Home</th><th>Rent</th>" +
-      P.opsLabels.map(function (l) { return "<th>" + esc(l) + "</th>"; }).join("") + "<th>Costs</th><th>Net</th><th>Deposits</th></tr></thead><tbody>" +
-      P.homes.map(function (x) { return "<tr><td>" + esc(x.name) + "</td>" + cell(x.income) + P.opsLabels.map(function (l) { return cell(x.ops[l]); }).join("") + cell(x.opsCost) + '<td class="' + (x.net < 0 ? "neg" : "") + '">' + money(Math.round(x.net)) + "</td>" + cell(x.deposits) + "</tr>"; }).join("") +
-      '<tr class="pl"><td>Total</td>' + cell(T.income) + P.opsLabels.map(function (l) { return cell(P.ops[l]); }).join("") + cell(T.opsCost) + cell(T.net) + cell(T.deposits) + "</tr></tbody></table></div>" +
+    h += '<section class="card"><h2>Rentals: rent and costs by home</h2><p class="sub">From the ' + (D.pnl ? '<a href="' + esc(D.pnl.url) + '" target="_blank" rel="noopener">' + esc(D.pnl.name) + "</a>" : "P&amp;L") +
+      ", as entered. Deposits are shown apart from rent.</p><div class=\"tbl-wrap\"><table><thead><tr><th>Home</th><th>Rent</th>" +
+      P.opsLabels.map(function (l) { return "<th>" + esc(l) + "</th>"; }).join("") + "<th>Deposits in (out)</th></tr></thead><tbody>" +
+      P.homes.map(function (x) { return "<tr><td>" + esc(x.name) + "</td>" + cell(x.income) + P.opsLabels.map(function (l) { return cell(x.ops[l]); }).join("") + cell(x.deposits) + "</tr>"; }).join("") +
+      '<tr class="pl"><td>Total</td>' + cell(T.income) + P.opsLabels.map(function (l) { return cell(P.ops[l]); }).join("") + cell(T.deposits) + "</tr></tbody></table></div>" +
       (P.biz.length ? '<p class="m">General business detail (Gen Biz tab): ' + P.biz.map(function (b) { return esc(b.name) + " " + money(b.amount); }).join(", ") + ".</p>" : "") + "</section>";
 
-    // Capital, sales, purchases
     var capHomes = P.homes.filter(function (x) { return Object.keys(x.cap).length; });
-    if (capHomes.length) h += '<section class="card"><h2>Capital</h2><p class="sub">Rehab, buying costs and flip carrying costs from the Cap tab. These go on the homes\' cost basis, not this year\'s expenses.</p><div class="tbl-wrap"><table><thead><tr><th>Home</th>' +
+    if (capHomes.length) h += '<section class="card"><h2>Rentals: Cap tab by home</h2><p class="sub">As entered on the Cap tab. Derrick decides what is a repair, an improvement or part of a purchase.' +
+      (P.samInCap ? " The Cap tab's General Business loan payments (" + money(P.samInCap) + ") are the interest paid to Sam, so they're counted once, under Interest paid to Sam." : "") + '</p><div class="tbl-wrap"><table><thead><tr><th>Home</th>' +
       P.capLabels.map(function (l) { return "<th>" + esc(l) + "</th>"; }).join("") + "</tr></thead><tbody>" +
-      capHomes.map(function (x) { return "<tr><td>" + esc(x.name) + "</td>" + P.capLabels.map(function (l) { return cell(x.cap[l]); }).join("") + "</tr>"; }).join("") +
-      '<tr class="pl"><td>Total</td>' + P.capLabels.map(function (l) { return cell(P.cap[l]); }).join("") + "</tr></tbody></table></div></section>";
+      capHomes.map(function (x) { return "<tr><td>" + esc(x.name) + "</td>" + P.capLabels.map(function (l) { return cell(x.cap[l]); }).join("") + "</tr>"; }).join("") + "</tbody></table></div></section>";
+
+    if (P.flips.length) h += '<section class="card"><h2>Flips</h2><p class="sub">Homes in Owner Projects, kept out of the rental totals. Derrick decides how they\'re taxed.</p><ul class="notes">' +
+      P.flips.map(function (x) { var L = Object.keys(x.ops).map(function (l) { return [l, x.ops[l]]; }).concat(Object.keys(x.cap).map(function (l) { return [l, x.cap[l]]; }));
+        return '<li><span class="dot"></span><span><b>' + esc(x.name) + "</b><br>" + L.map(function (p) { return esc(p[0]) + " " + money(p[1]); }).join(", ") + (x.income ? ", rent " + money(x.income) : "") + "</span></li>"; }).join("") + "</ul></section>";
+
     if (P.sales.length || P.purchases.length) {
       h += '<section class="card"><h2>Bought and sold</h2><ul class="notes">' +
-        P.sales.map(function (x) { return '<li><span class="dot"></span><span><b>Sold ' + esc(x.name) + "</b>" + (x.date ? " on " + esc(x.date) : "") + (x.price ? " for " + money(x.price) : "") +
-          (x.costs ? '<br><span class="m">Selling costs ' + money(x.costs) + (x.payoff ? ", loan payoff " + money(x.payoff) : "") + (x.invested ? ", total invested " + money(x.invested) : "") + ". From " + esc(x.from) + "</span>" : "") + "</span></li>"; }).join("") +
+        P.sales.map(function (x) { return '<li><span class="dot"></span><span><b>Sold ' + esc(x.name) + "</b> on " + esc(x.date) + (x.price ? " for " + money(x.price) : "") +
+          '<br><span class="m">Selling costs ' + money(x.costs) + (x.payoff ? ", loan payoff " + money(x.payoff) : "") + " (Owner Projects)</span></span></li>"; }).join("") +
         P.purchases.map(function (x) { return '<li><span class="dot"></span><span><b>Bought ' + esc(x.name) + "</b>" + (x.date ? " on " + esc(x.date) : "") + (x.cost ? " for " + money(x.cost) : "") +
-          (x.upfront ? '<br><span class="m">' + money(x.upfront) + " up-front capital" + (x.firstRent ? ", rent from " + x.firstRent : "") + "</span>" : "") + "</span></li>"; }).join("") + "</ul></section>";
+          (x.upfront || x.firstRent ? '<br><span class="m">' + (x.upfront ? money(x.upfront) + " cash at closing (Cap tab, part of the price)" : "") + (x.firstRent ? (x.upfront ? ", " : "") + "rent from " + x.firstRent : "") + "</span>" : "") + "</span></li>"; }).join("") + "</ul></section>";
     }
 
-    // Loans, debts, cash, Sam
+    var red = function (ok) { return ok ? "" : "neg"; };
     h += '<section class="card"><h2>Loans and balances</h2><div class="tbl-wrap"><table><thead><tr><th>Loan</th><th>Lender</th><th>Balance</th><th>As of</th></tr></thead><tbody>' +
-      P.loans.map(function (l) { return "<tr><td>" + esc(l.name) + "</td><td>" + esc(l.lender || "") + "</td>" + cell(l.balance) + '<td class="' + (l.yearEnd ? "" : "neg") + '">' + esc(l.asOf || "—") + "</td></tr>"; }).join("") +
-      P.debts.map(function (r) { return "<tr><td>" + esc(r.item) + "</td><td></td>" + cell(r.amount) + '<td class="' + (r.kind === "debt" && r.amount && !(r.asOf >= TAX.year + "-12-01" && r.asOf <= (TAX.year + 1) + "-01-31") ? "neg" : "") + '">' + esc(r.asOf || "—") + "</td></tr>"; }).join("") +
-      "<tr><td>Bank balance at year end</td><td></td>" + (P.cash ? cell(P.cash.amount) + "<td>" + esc(P.cash.asOf) + "</td>" : '<td>—</td><td class="neg">Missing</td>') + "</tr>" +
-      "<tr><td>Deposits held (Owner Tenants)</td><td></td>" + cell(P.depositsHeld) + "<td></td></tr>" +
-      "</tbody></table></div><p class=\"m\">Red dates aren't year-end yet: Derrick needs Dec 31 balances.</p>" +
-      (P.samLoans ? '<p class="m">Sam\'s loans to the Fund: ' + money(P.samLoans.principal) + " principal. Interest paid to him in " + TAX.year + ": " + money(P.samLoans.interestPaid) + " (" + P.samLoans.paid.length + " payments" +
-        (P.samLoans.url ? ', <a href="' + esc(P.samLoans.url) + '" target="_blank" rel="noopener">Owner Loans tab</a>' : "") + "). Partners " + P.partners.map(function (x) { return x.name + " " + x.share * 100 + "%"; }).join(", ") + ".</p>" : "") + "</section>";
+      P.loans.map(function (l) { return "<tr><td>" + esc(l.name) + "</td><td>" + esc(l.lender || "") + "</td>" + cell(l.balance) + '<td class="' + red(l.yearEnd) + '">' + esc(l.asOf || "—") + "</td></tr>"; }).join("") +
+      P.debts.map(function (r) { return "<tr><td>" + esc(r.item) + "</td><td></td>" + cell(r.amount) + '<td class="' + red(!r.amount || window.FundTax.yearEnd(r.asOf, TAX.year)) + '">' + esc(r.asOf || "—") + "</td></tr>"; }).join("") +
+      "<tr><td>Bank balance Dec 31</td><td></td>" + (P.cash ? cell(P.cash.amount) + "<td>" + esc(P.cash.asOf) + "</td>" : '<td>—</td><td class="neg">Missing</td>') + "</tr>" +
+      (P.depositsEnd != null ? "<tr><td>Deposits held at year end</td><td></td>" + cell(P.depositsEnd) + '<td><span class="m">' + money(P.depositsStart) + " at the start + " + money(T.deposits) + " in less out</span></td></tr>" : "") +
+      "</tbody></table></div><p class=\"m\">Red dates aren't Dec 31: Derrick needs Dec 31 balances (a January statement shows them).</p>" +
+      (P.samLoans ? '<p class="m">Sam\'s loans to the Fund: ' + money(P.samLoans.principal) + " principal today. Interest paid to him in " + TAX.year + ": " + money(P.samLoans.interestPaid) +
+        (P.samLoans.url ? ' (<a href="' + esc(P.samLoans.url) + '" target="_blank" rel="noopener">Owner Loans tab</a>)' : "") + ". Partners " + P.partners.map(function (x) { return x.name + " " + x.share * 100 + "%"; }).join(", ") + ".</p>" : "") + "</section>";
 
-    // Hand-entered items
     var kinds = D.kinds || [];
-    h += '<section class="card"><h2>Added by hand</h2><p class="sub">What the P&amp;L can\'t show: costs you paid yourselves, contractors for 1099s, when a rehab went into service, money put in or taken out, debt forgiven, closing statements and other documents (paste a Drive link).</p>' +
+    h += '<section class="card"><h2>Added by hand</h2><p class="sub">What the P&amp;L can\'t show: costs you paid yourselves, contractors for 1099s, money put in or taken out, debt forgiven, notes for Derrick, and documents (paste a Drive link; put "sale" or "purchase" in a closing statement\'s name).</p>' +
       (P.items.length ? '<ul class="notes tax-items">' + P.items.map(function (i) {
         return '<li><span class="dot"></span><span><b>' + esc(i.kind) + ":</b> " + esc(i.item) + (i.amount != null ? " " + money(i.amount, true) : "") + (i.who ? " (" + esc(i.who) + ")" : "") + (i.date ? ", " + esc(i.date) : "") +
           (i.link ? ' <a href="' + esc(i.link) + '" target="_blank" rel="noopener">link</a>' : "") + (i.note ? '<br><span class="m">' + esc(i.note) + "</span>" : "") +
-          '</span><button type="button" class="act tax-del" data-tax-del="' + i.ref + '" aria-label="Remove ' + esc(i.item) + '">Remove</button></li>';
+          '</span><button type="button" class="act tax-del" data-tax-del="' + esc(i.ref) + '" aria-label="Remove ' + esc(i.item) + '">Remove</button></li>';
       }).join("") + "</ul>" : '<p class="empty">Nothing added for ' + TAX.year + " yet.</p>") +
       '<form class="tax-add" data-tax-add><select name="kind" aria-label="Kind">' + kinds.map(function (k) { return "<option>" + esc(k) + "</option>"; }).join("") + "</select>" +
-      '<input name="item" placeholder="What (e.g. Phone, 1213 Oakdale closing statement)" aria-label="What" required>' +
+      '<input name="item" placeholder="What (e.g. Phone, 1213 Oakdale sale closing statement)" aria-label="What" required>' +
       '<input name="amount" inputmode="decimal" placeholder="Amount" aria-label="Amount">' +
       '<select name="who" aria-label="Who"><option value="">Who (optional)</option>' + P.partners.map(function (x) { return "<option>" + x.name + "</option>"; }).join("") + "</select>" +
       '<input name="date" type="date" aria-label="Date">' +
@@ -2893,12 +2895,13 @@
       '<button type="submit" class="act primary">Add</button></form></section>';
     return h + "</div>";
   }
-  document.addEventListener("change", function (e) { if (e.target.matches && e.target.matches("[data-tax-year]")) { TAX.data = null; loadTax(+e.target.value); } });
+  document.addEventListener("change", function (e) { if (e.target.matches && e.target.matches("[data-tax-year]")) loadTax(+e.target.value); });
+  window.addEventListener("afterprint", function () { document.body.classList.remove("print-tax"); });
   document.addEventListener("click", function (e) {
     var t = e.target.closest && e.target;
     if (!t) return;
     if (t.closest("[data-tax-reload]")) { loadTax(TAX.year); return; }
-    if (t.closest("[data-tax-print]")) { document.body.classList.add("print-tax"); window.print(); setTimeout(function () { document.body.classList.remove("print-tax"); }, 500); return; }
+    if (t.closest("[data-tax-print]")) { document.body.classList.add("print-tax"); window.print(); return; }
     if (t.closest("[data-tax-save]") && TAX.pkg) {
       TAX.saving = true; drawTax();
       var S = window.FundTax.sheetRows(TAX.pkg, { at: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }), pnl: TAX.data.pnl && TAX.data.pnl.name });
@@ -2908,13 +2911,15 @@
     }
     if (t.closest("[data-tax-email]") && TAX.pkg) {
       var D = TAX.data, to = D.preparer && D.preparer.email || "";
-      var me = (($("whoName") || {}).textContent || "").split(" ")[0];
-      var cc = (D.team || []).filter(function (m) { return m.email && m.name.split(" ")[0] !== me; }).map(function (m) { return m.email; });
-      var links = { sheet: TAX.saved ? TAX.saved.url : (D.pnl && D.pnl.packageGid != null ? D.pnl.url.replace(/\/edit.*$/, "") + "/edit#gid=" + D.pnl.packageGid : ""), pnl: D.pnl && D.pnl.url };
-      if (!links.sheet) toast("Tip: tap Save to the P&L first so the email links to the package tab.");
-      var body = window.FundTax.emailBody(TAX.pkg, links).replace(/\nSam$/, "\n" + (me || "Sam"));
+      var who = {}; try { who = JSON.parse(localStorage.getItem("fundOwnerWho")) || {}; } catch (x) {}
+      var mine = String(who.email || "").toLowerCase();
+      var meRow = (D.team || []).filter(function (m) { return m.email === mine; })[0];
+      var cc = (D.team || []).filter(function (m) { return m.email && m.email !== mine; }).map(function (m) { return m.email; });
+      // Only this session's save is sure to match the numbers in the email.
+      if (!TAX.saved) toast("Tap Save to the P&L first, so the email links to today's numbers.");
+      var body = window.FundTax.emailBody(TAX.pkg, { sheet: TAX.saved ? TAX.saved.url : "", pnl: D.pnl && D.pnl.url }, meRow ? meRow.name.split(" ")[0] : (String(who.name || "").split(" ")[0] || "Sam"));
       location.href = "mailto:" + encodeURIComponent(to) + "?" + (cc.length ? "cc=" + encodeURIComponent(cc.join(",")) + "&" : "") +
-        "subject=" + encodeURIComponent(TAX.year + " The Fund Worldwide, LLC: tax package for the 1065 and K-1s") + "&body=" + encodeURIComponent(body);
+        "subject=" + encodeURIComponent(TAX.year + " The Fund Worldwide, LLC: organizer for the 1065 and K-1s") + "&body=" + encodeURIComponent(body);
       return;
     }
     var del = t.closest("[data-tax-del]");
@@ -2928,7 +2933,7 @@
     if (!f) return;
     e.preventDefault();
     var g = function (n) { return f.elements[n].value.trim(); };
-    var b = f.querySelector("button"); b.disabled = true;
+    var b = f.querySelector("button"); if (b.disabled) return; b.disabled = true;
     FundAPI.run.withSuccessHandler(function () { loadTax(TAX.year); toast("Added."); })
       .withFailureHandler(function (err) { b.disabled = false; toast(errText(err)); })
       .addTaxItem({ year: TAX.year, kind: g("kind"), item: g("item"), amount: g("amount"), who: g("who"), date: g("date"), link: g("link"), note: g("note") });
