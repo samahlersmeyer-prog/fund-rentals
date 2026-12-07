@@ -481,3 +481,6 @@
     .then((d) => { DATA = d; footer(); route(); window.addEventListener("hashchange", route); })
     .catch(() => { app.innerHTML = `<div class="empty" style="margin-top:32px"><h3>Couldn't load listings</h3><p class="muted">Please refresh the page.</p></div>`; });
 })();
+
+// iOS Safari only shows :active press states when the page listens for touches.
+document.addEventListener("touchstart", function () {}, { passive: true });
