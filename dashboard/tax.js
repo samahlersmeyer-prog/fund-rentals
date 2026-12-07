@@ -372,7 +372,35 @@
     return L.join("\n");
   }
 
-  var api = { build: build, sheetRows: sheetRows, emailBody: emailBody, context: context, key: key, same: same, yearEnd: yearEnd, PARTNERS: PARTNERS };
+  /**
+   * The P&L's "Sales" tab (rows as displayed, from readSales_) → one entry per sale, picked by each row's label so
+   * a moved row still lands. Values stay as the sheet shows them: these are estimates and Derrick computes the final.
+   */
+  function sales(raw) {
+    var rows = (raw && raw.rows) || [];
+    var head = rows[2] || [], cols = [];
+    head.forEach(function (c, i) { if (i && String(c).trim() && !/source|note/i.test(c)) cols.push(i); });
+    var find = function (re) { for (var r = 3; r < rows.length; r++) if (re.test(String(rows[r][0]).trim())) return rows[r]; return null; };
+    var L = { type: /^type$/i, price: /^sale price/i, realized: /^amount realized/i, basis: /^adjusted basis/i, gain: /^gain on/i,
+      recapture: /recapture/i, remaining: /^remaining gain/i, share: /50%.*share|share of/i, setAside: /^set aside/i, payoff: /payoff/i, cash: /^cash received/i, cashAlt: /^cash to/i };
+    var got = {}; Object.keys(L).forEach(function (k) { got[k] = find(L[k]); });
+    var open = [], at = -1;
+    rows.forEach(function (r, i) { if (/^open for derrick/i.test(String(r[0]).trim())) at = i; });
+    if (at >= 0) rows.slice(at + 1).forEach(function (r) { var t = String(r[1] || "").trim(); if (t) open.push(t); });
+    var cell = function (k, i) { var r = got[k]; return r ? String(r[i] || "").trim() : ""; };
+    return {
+      title: String((rows[0] || [])[0] || ""), note: String((rows[1] || [])[0] || ""), url: raw && raw.url || "", open: open,
+      list: cols.map(function (i) {
+        var o = { name: String(head[i]).trim() };
+        Object.keys(L).forEach(function (k) { o[k] = cell(k, i); });
+        if (!o.cash) o.cash = o.cashAlt;
+        delete o.cashAlt;
+        return o;
+      }),
+    };
+  }
+
+  var api = { sales: sales, build: build, sheetRows: sheetRows, emailBody: emailBody, context: context, key: key, same: same, yearEnd: yearEnd, PARTNERS: PARTNERS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FundTax = api;
 })(this);

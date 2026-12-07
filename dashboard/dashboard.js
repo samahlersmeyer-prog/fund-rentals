@@ -2687,7 +2687,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-07f"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-08a"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -2997,9 +2997,27 @@
     if (g.fix === "money") return '<div class="tax-fix"><button type="button" class="act primary" data-tax-tab="money">Open the Money tab</button></div>';
     return "";
   }
+  // Sales & gains: the year's "Sales" tab in the P&L, drawn as the sheet shows it (FundTax.sales picks rows by label).
+  function salesCard(raw) {
+    var head = '<section class="card tax-sales" id="taxSales"><div class="today-head"><div><h2>Sales &amp; gains</h2>';
+    if (raw.error) return head + '</div></div><p class="err">Couldn\'t read the Sales tab: ' + esc(raw.error) + "</p></section>";
+    var S = window.FundTax.sales(raw);
+    if (!S.list.length) return "";
+    var row = function (label, k, cls) { return '<tr class="' + (cls || "") + '"><td>' + label + "</td>" + S.list.map(function (s) { return "<td>" + esc(s[k] || "—") + "</td>"; }).join("") + "</tr>"; };
+    return head + '<p class="sub"><b class="tax-est">Estimate — Derrick computes final.</b> ' + esc(S.note) + "</p></div>" +
+      (S.url ? '<a class="act" href="' + esc(S.url) + '" target="_blank" rel="noopener">Open the Sales tab</a>' : "") + "</div>" +
+      '<div class="tbl-wrap"><table><thead><tr><th></th>' + S.list.map(function (s) { return "<th>" + esc(s.name) + (s.type ? '<br><span class="m">' + esc(s.type) + "</span>" : "") + "</th>"; }).join("") + "</tr></thead><tbody>" +
+      row("Sale price", "price") + row("Amount realized", "realized") + row("Adjusted basis", "basis") +
+      row("Estimated gain", "gain", "pl") + row("Depreciation recapture", "recapture", "indent") + row("Remaining gain", "remaining", "indent") +
+      row("Each owner's 50% share", "share", "sum") + row("Sam's 20% set-aside", "setAside") +
+      '<tr class="cashback"><td>Cash back (not the gain)</td>' + S.list.map(function (s) { return "<td>Payoff " + esc(s.payoff || "—") + " · cash received " + esc(s.cash || "—") + "</td>"; }).join("") + "</tr>" +
+      "</tbody></table></div>" +
+      (S.open.length ? '<div class="h3">Open for Derrick</div><ul class="tax-open">' + S.open.map(function (t) { return '<li><span class="box" aria-hidden="true"></span><span>' + esc(t) + "</span></li>"; }).join("") + "</ul>" : "") +
+      "</section>";
+  }
   function taxCard() {
     var D = TAX.data, P = TAX.pkg;
-    var h = '<div id="taxCard">';
+    var h = '<div id="taxCard">' + (D && D.sales ? salesCard(D.sales) : "");
     var years = D ? D.years : [];
     h += '<section class="card kpi-card tax-head"><div class="today-head"><div><h2>Year-end organizer for Derrick</h2><p class="sub">Our P&amp;L totals as entered, plus the documents and answers Derrick needs for the 1065 and our K-1s. ' +
       "These are bookkeeping totals, not tax figures: Derrick decides how each is treated. Tap any number for the detail.</p></div>" +

@@ -846,6 +846,15 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
 .tax-f input { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; font: 16px var(--sans); background: var(--surface); color: var(--ink); min-width: 0; }
 .tax-f input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .tax-missing .tax-add { margin: 10px 0 4px; }
+/* Sales & gains (Taxes) */
+.tax-sales .tax-est { color: var(--amber); }
+.tax-sales th, .tax-sales td { white-space: normal; min-width: 96px; }
+.tax-sales th:first-child, .tax-sales td:first-child { min-width: 118px; }
+.tax-sales thead th { vertical-align: bottom; }
+.tax-sales tr.cashback td { color: var(--muted); font-size: 13px; border-top: 1px dashed var(--line); }
+.tax-open { list-style: none; margin: 0; padding: 0; }
+.tax-open li { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.tax-open .box { flex: none; width: 16px; height: 16px; margin-top: 3px; border: 1.5px solid var(--muted); border-radius: 4px; }
 .tax-mini { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; font-size: 13.5px; }
 .tax-ledger td:nth-child(4) { min-width: 240px; }
 
