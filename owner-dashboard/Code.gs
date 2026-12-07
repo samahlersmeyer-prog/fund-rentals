@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-06c';
+const CODE_VERSION = '2026-12-06d';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -1731,6 +1731,14 @@ function readOpsBlock_(ss, headRe) {
   return null;
 }
 
+// What we call each home. Shown only on the owner dashboard (the public site keeps listings.json names).
+const UNIT_NICKNAMES = { 'addison-a': 'Big Addy', 'addison-b': 'Little Addy', 'bluffton-a': 'OG Bluffton', 'bluffton-b': 'Yellow Bluffton' };
+/** "3418 Addison Ave · Little Addy", "1710 3rd St · Apt 1": street address, the unit, and our nickname. */
+function unitLabel_(p) {
+  const part = (String(p.name || '').split(' · ')[1] || '').replace(/^Home [A-Z]$/, '');
+  return [[p.number, p.street].filter(Boolean).join(' ') || p.name, part, UNIT_NICKNAMES[p.id]].filter(Boolean).join(' · ');
+}
+
 function readListings_(ss) {
   try {
     ss = ss || pnl_();
@@ -1746,7 +1754,7 @@ function readListings_(ss) {
       // Homes marked "fund": false on the site (Highgate, Sam's dad's house) stay out of the Fund's numbers.
       units: (d.properties || []).filter((p) => p.fund !== false).map((p) => ({
         id: p.id,
-        name: p.name,
+        name: unitLabel_(p),
         address: [p.number, p.street].filter(Boolean).join(' '),
         zip: p.zip || '',
         beds: p.beds,

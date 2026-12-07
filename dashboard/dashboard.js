@@ -1645,7 +1645,7 @@
       var sms = tenantText(d, ts, tenantGreeting(ts) + "it's " + T.me + " with The Fund" + (T.otherNames ? " (" + T.otherNames + " is on here too)" : "") + ". Following up on: " + n.text + ". ");
       var sel = '<select class="' + (n.status === "Open" ? "s-open" : "s-prog") + '" data-note-row="' + n.row + '" aria-label="Status">' + ["Open", "Scheduled", "Done"].map(function (st) { return "<option" + (st === n.status ? " selected" : "") + ">" + st + "</option>"; }).join("") + "</select>";
       add(lvl, n.status === "Open" ? "Repair" : "Repair · scheduled", n.text,
-        [esc(u.address), age > 0 ? (age >= 2 && n.status === "Open" ? '<b class="late">' : "<span>") + "open " + age + " day" + (age === 1 ? "" : "s") + (age >= 2 && n.status === "Open" ? "</b>" : "</span>") : "added today", n.by ? "by " + esc(n.by) : ""].concat(hb.sub),
+        [esc(u.name || u.address), age > 0 ? (age >= 2 && n.status === "Open" ? '<b class="late">' : "<span>") + "open " + age + " day" + (age === 1 ? "" : "s") + (age >= 2 && n.status === "Open" ? "</b>" : "</span>") : "added today", n.by ? "by " + esc(n.by) : ""].concat(hb.sub),
         sel + hb.acts(u.address) + (sms ? '<a class="act" href="' + esc(sms) + '">' + IC.text + "Text tenant</a>" : "") + go("rentals", "Open", ' data-open-unit="' + esc(u.id) + '"'),
         { order: -age, html: true });
     });
@@ -1685,7 +1685,7 @@
       var ts = tenantsBy[u.id] || [];
       if (u.status !== "leased") {
         var od = daysTo(u.availableDate);
-        add(od == null || od <= 14 ? 0 : 1, "Vacancy", u.address, [od == null || od <= 0 ? "Available now" : "Opens " + fmtDate(parseDate(u.availableDate)), u.askingRent ? money(u.askingRent) + "/mo" : "No asking rent set"],
+        add(od == null || od <= 14 ? 0 : 1, "Vacancy", u.name || u.address, [od == null || od <= 0 ? "Available now" : "Opens " + fmtDate(parseDate(u.availableDate)), u.askingRent ? money(u.askingRent) + "/mo" : "No asking rent set"],
           go("rentals", "Open", ' data-open-unit="' + esc(u.id) + '"'), { order: od || 0 });
         return;
       }
@@ -1696,13 +1696,13 @@
       if (dl > 90) return;
       var end = fmtDate(parseDate(u.leaseEnds));
       var renew = tenantText(d, ts, tenantGreeting(ts) + "it's " + T.me + " with The Fund" + (T.otherNames ? " (" + T.otherNames + " is on here too)" : "") + ". Your lease at " + u.address + " is up " + end + ". We'd love to have you stay. Are you planning to renew? Let us know either way so we can plan ahead. Thanks!");
-      add(dl <= 30 ? 0 : dl <= 60 ? 1 : 2, "Lease ending", u.address,
+      add(dl <= 30 ? 0 : dl <= 60 ? 1 : 2, "Lease ending", u.name || u.address,
         [dl < 0 ? '<b class="late">Ended ' + end + "</b>" : "Ends " + end + " (" + dl + " days)", ts.length ? esc(ts.map(function (t) { return t.name; }).join(" & ")) : "", "Renew or list?"],
         (renew ? '<a class="act" href="' + esc(renew) + '">' + IC.text + "Ask about renewing</a>" : "") + go("rentals", "Open", ' data-open-unit="' + esc(u.id) + '"'), { order: dl, html: true });
     });
-    if (missing.length) add(2, "Tenants", missing.length + " leased unit" + (missing.length > 1 ? "s have" : " has") + " no tenant entered", [missing.map(function (u) { return u.address; }).join(", ")], go("rentals", "See them"));
-    if (noDate.length) add(2, "Leases", noDate.length + " lease" + (noDate.length > 1 ? "s have" : " has") + " no end date on the site", [noDate.map(function (u) { return u.address; }).join(", ")], "");
-    if (m2m.length) add(2, "Leases", m2m.length + " month-to-month", [m2m.map(function (u) { return u.address; }).join(", ")], "");
+    if (missing.length) add(2, "Tenants", missing.length + " leased unit" + (missing.length > 1 ? "s have" : " has") + " no tenant entered", [missing.map(function (u) { return u.name || u.address; }).join(", ")], go("rentals", "See them"));
+    if (noDate.length) add(2, "Leases", noDate.length + " lease" + (noDate.length > 1 ? "s have" : " has") + " no end date on the site", [noDate.map(function (u) { return u.name || u.address; }).join(", ")], "");
+    if (m2m.length) add(2, "Leases", m2m.length + " month-to-month", [m2m.map(function (u) { return u.name || u.address; }).join(", ")], "");
 
     // Deals
     (DEALS.list || []).forEach(function (x) {
@@ -1744,7 +1744,7 @@
     h += '<form class="qadd" id="qaddForm"><input type="text" id="qaddText" maxlength="300" placeholder="Add a to-do or repair…" aria-label="New to-do or repair">' +
       '<select id="qaddWhere" aria-label="What kind">' +
       '<optgroup label="To-do"><option value="todo:">To-do · anyone</option>' + T.names.map(function (n) { return '<option value="todo:' + esc(n) + '"' + (n === T.me ? "" : "") + ">To-do · " + esc(n) + "</option>"; }).join("") + "</optgroup>" +
-      (units.length ? '<optgroup label="Repair or note at">' + units.map(function (u) { return '<option value="unit:' + esc(u.id) + '" data-name="' + esc(u.name) + '">' + esc(u.address) + "</option>"; }).join("") + "</optgroup>" : "") +
+      (units.length ? '<optgroup label="Repair or note at">' + units.map(function (u) { return '<option value="unit:' + esc(u.id) + '" data-name="' + esc(u.name) + '">' + esc(u.name || u.address) + "</option>"; }).join("") + "</optgroup>" : "") +
       '</select><input type="date" id="qaddDue" aria-label="Due date (to-dos)"><button type="submit">Add</button></form>';
     if (!items.length) return h + '<p class="empty" style="margin-top:14px">All clear. Nothing open anywhere.</p></section>';
     LEVELS.forEach(function (L, i) {
@@ -2562,7 +2562,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-06c"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-06d"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -3239,7 +3239,7 @@
     // Group text
     var units = (PEOPLE.units || []).filter(function (u) { return (PEOPLE.d && PEOPLE.d.tenants || []).some(function (t) { return t.unitId === u.id && t.phone; }); });
     h += '<form class="card" id="txGroup"><h2>Group text</h2><p class="sub">One message to every tenant, or one unit. Each tenant gets their own text with {first} filled in. This sends right away, even in test mode.</p>' +
-      '<label class="tx-hour">To <select name="unit"><option value="">Every tenant with a cell</option>' + units.map(function (u) { return '<option value="' + esc(u.id) + '"' + (TEXTS.unit === u.id ? " selected" : "") + ">" + esc(u.address || u.name) + "</option>"; }).join("") + "</select></label>" +
+      '<label class="tx-hour">To <select name="unit"><option value="">Every tenant with a cell</option>' + units.map(function (u) { return '<option value="' + esc(u.id) + '"' + (TEXTS.unit === u.id ? " selected" : "") + ">" + esc(u.name || u.address) + "</option>"; }).join("") + "</select></label>" +
       '<textarea name="text" rows="3" maxlength="1000" placeholder="Hi {first}, the water will be off Tuesday 9am to noon for a repair. - The Fund" aria-label="Group text">' + esc(TEXTS.group) + "</textarea>" +
       '<div class="acts"><button type="submit" class="act primary">Send</button><button type="button" class="act" data-tx-test-group>Text me a test first</button></div></form>';
 
@@ -3269,7 +3269,7 @@
     var unitBy = {}; ((d.portfolio && d.portfolio.units) || []).forEach(function (u) { unitBy[u.id] = u; });
     var out = [], untimed = [];
     (d.rentalNotes || []).filter(function (n) { return n.status === "Open" || n.status === "Scheduled"; }).forEach(function (n) {
-      var u = unitBy[n.unitId] || {}, it = { kind: "Repair", title: n.text, where: u.address || n.unitId, who: n.pro || "", when: n.visit, note: n };
+      var u = unitBy[n.unitId] || {}, it = { kind: "Repair", title: n.text, where: u.name || u.address || n.unitId, who: n.pro || "", when: n.visit, note: n };
       if (isWhen(n.visit)) out.push(it); else if (n.status === "Scheduled") untimed.push(it);
     });
     (d.contacts || []).filter(function (c) { return c.type === "Prospect" && c.stage !== "Lost" && c.stage !== "Leased"; }).forEach(function (c) {
@@ -3349,7 +3349,7 @@
       var u = unitBy[m.unitId] || {};
       var open = m.status !== "Handled";
       return '<li class="ib-row' + (open ? " new" : "") + '"><div class="tx-meta">' + (m.urgent ? '<span class="pill neg">Urgent</span> ' : open ? '<span class="pill mid">New</span> ' : "") +
-        "<b>" + esc(m.tenant || prettyPhone(m.phone)) + "</b> · " + esc(u.address || m.unit || "Not a tenant") + " · " + esc(m.kind || "Text") + " · " + esc(whenTxt(m.when)) + "</div>" +
+        "<b>" + esc(m.tenant || prettyPhone(m.phone)) + "</b> · " + esc(u.name || u.address || m.unit || "Not a tenant") + " · " + esc(m.kind || "Text") + " · " + esc(whenTxt(m.when)) + "</div>" +
         '<div class="tx-msg">' + esc(m.text || (m.kind === "Call" ? "Called" : "")) + "</div>" +
         '<div class="acts">' + (p ? '<button type="button" class="act primary" data-person="' + esc(p.key) + '">Reply</button>' : m.link ? '<a class="act primary" href="' + esc(m.link) + '" target="_blank" rel="noopener">Reply in Braun hub</a>' : "") +
         (open && m.unitId ? '<button type="button" class="act" data-inbox-repair="' + esc(m.row) + '">Make it a repair</button>' : "") +
