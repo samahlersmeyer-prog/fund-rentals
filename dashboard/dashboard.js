@@ -445,7 +445,7 @@
     var none = bad.filter(function (x) { return !(x.plans || []).length; }).length;
     return (none ? " · <b>" + none + "</b> with no word yet" : "") + (broke ? ' · <b class="late">' + broke + " missed their date</b>" : "");
   }
-  function unitTenants(id) { return ((LAST && LAST.tenants) || []).filter(function (t) { return t.unitId === id; }); }
+  function unitTenants(id) { return ((LAST && LAST.tenants) || []).filter(function (t) { return t.unitId === id && !(/^\d/.test(t.leaseEnd || "") && t.leaseEnd < todayKey()); }); }
   function planLines(x) {
     if (x.status === "Paid" || x.status === "Due") return "";
     var plans = x.plans || [], today = todayKey();
@@ -2562,7 +2562,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-06b"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-06c"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
