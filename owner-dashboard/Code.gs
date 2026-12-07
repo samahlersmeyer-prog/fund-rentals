@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-06b';
+const CODE_VERSION = '2026-12-06c';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -973,9 +973,15 @@ function leaseEndsByUnit_(ss) {
   if (!sh || sh.getLastRow() < 2) return out;
   const v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues();
   const head = v[0].map((h) => String(h).trim().toLowerCase());
-  const cId = head.indexOf('unit id'), cEnd = head.indexOf('lease end');
+  const cId = head.indexOf('unit id'), cEnd = head.indexOf('lease end'), cStart = head.indexOf('lease start');
   if (cId < 0 || cEnd < 0) return out;
-  v.slice(1).forEach((r) => { const id = String(r[cId] || '').trim(), e = leaseDate_(r[cEnd]); if (id && e && !out[id]) out[id] = e; });
+  // A turnover: an old tenant's lease that ended before a newer tenant's lease started doesn't count.
+  const newest = {};
+  if (cStart >= 0) v.slice(1).forEach((r) => { const id = String(r[cId] || '').trim(), st = leaseDate_(r[cStart]); if (id && /^\d/.test(st) && !(newest[id] > st)) newest[id] = st; });
+  v.slice(1).forEach((r) => {
+    const id = String(r[cId] || '').trim(), e = leaseDate_(r[cEnd]);
+    if (id && e && !out[id] && !(/^\d/.test(e) && newest[id] && e < newest[id])) out[id] = e;
+  });
   return out;
 }
 
@@ -3575,10 +3581,26 @@ function readRent_(ss) {
   })).filter((x) => x.month);
 }
 
-/** What each unit owes a month: the rents in Owner Tenants added up (two tenants splitting = two rows). */
-function rentDueByUnit_(tenants) {
+/** What each unit owes in month "yyyy-MM": the rents in Owner Tenants added up (two tenants splitting = two rows).
+ *  A tenant whose lease ended before the month owes nothing; one whose lease starts mid-month owes the prorated part,
+ *  so a turnover month counts the new tenant's move-in rent and not the old tenant's. */
+function rentDueByUnit_(tenants, m) {
   const due = {}, day = {};
-  (tenants || []).forEach((t) => { if (!t.unitId) return; due[t.unitId] = (due[t.unitId] || 0) + (t.rent || 0); if (!day[t.unitId]) day[t.unitId] = t.dueDay || 1; });
+  const [y, mo] = String(m || '').split('-').map(Number);
+  const first = y ? new Date(y, mo - 1, 1) : null, days = y ? new Date(y, mo, 0).getDate() : 0;
+  const asDate = (s) => { const x = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return x ? new Date(+x[1], +x[2] - 1, +x[3]) : null; };
+  (tenants || []).forEach((t) => {
+    if (!t.unitId) return;
+    let share = 1;
+    if (first) {
+      const start = asDate(t.leaseStart), end = asDate(t.leaseEnd);
+      if (end && end < first) return;
+      if (start && (start.getFullYear() > y || (start.getFullYear() === y && start.getMonth() > mo - 1))) return;
+      if (start && start > first) share = (days - start.getDate() + 1) / days;
+    }
+    due[t.unitId] = Math.round(((due[t.unitId] || 0) + (t.rent || 0) * share) * 100) / 100;
+    if (!day[t.unitId]) day[t.unitId] = t.dueDay || 1;
+  });
   return { due: due, day: day };
 }
 
@@ -3586,9 +3608,13 @@ function rentDueByUnit_(tenants) {
 function paidMonths_(ss, units, tenants) {
   const out = {};
   try {
-    const owed = rentDueByUnit_(tenants).due, got = {};
+    const got = {}, owed = {};
     readRent_(ss).filter((x) => x.kind !== 'Other').forEach((x) => { const k = x.unitId + '|' + x.month; got[k] = (got[k] || 0) + x.amount; });
-    Object.keys(got).forEach((k) => { const u = k.split('|')[0]; if (owed[u] && got[k] >= owed[u] - 1) out[k] = true; });
+    Object.keys(got).forEach((k) => {
+      const [u, m] = k.split('|');
+      if (!owed[m]) owed[m] = rentDueByUnit_(tenants, m).due;
+      if (owed[m][u] && got[k] >= owed[m][u] - 1) out[k] = true;
+    });
   } catch (e) { /* no rent tab yet */ }
   return out;
 }
@@ -3601,11 +3627,9 @@ function rentData_(ss, units, tenants) {
     const thisM = Utilities.formatDate(now, tz, 'yyyy-MM');
     const lastM = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - 1, 1), tz, 'yyyy-MM');
     const rows = readRent_(ss);
-    const owed = rentDueByUnit_(tenants);
     const plans = readRentPlans_(ss);
-    const leasedIds = {}; (units || []).forEach((u) => { if (owed.due[u.id]) leasedIds[u.id] = u; });
-    const month = (m) => Object.keys(leasedIds).map((id) => {
-      const u = leasedIds[id];
+    const month = (m) => { const owed = rentDueByUnit_(tenants, m); return (units || []).filter((u) => owed.due[u.id]).map((u) => {
+      const id = u.id;
       const pays = rows.filter((x) => x.unitId === id && x.month === m && x.kind !== 'Other');
       const paid = pays.reduce((a, x) => a + x.amount, 0);
       const due = owed.due[id];
@@ -3615,7 +3639,7 @@ function rentData_(ss, units, tenants) {
       const status = paid >= due - 1 ? 'Paid' : now >= lateFrom ? (paid > 0 ? 'Partial' : 'Late') : (paid > 0 ? 'Partial' : 'Due');
       return { unitId: id, unit: u.name, address: u.address, due: due, paid: Math.round(paid * 100) / 100, status: status,
         dueDate: Utilities.formatDate(dueDate, tz, 'yyyy-MM-dd'), plans: plans.filter((p) => p.unitId === id && p.month === m), payments: pays.map((x) => ({ row: x.row, amount: x.amount, paidOn: x.paidOn, method: x.method, tenant: x.tenant, note: x.note })) };
-    });
+    }); };
     const other = rows.filter((x) => x.kind === 'Other' && (x.month === thisM || x.month === lastM)).map((x) => ({ row: x.row, unitId: x.unitId, unit: x.unit, tenant: x.tenant, amount: x.amount, paidOn: x.paidOn, note: x.note }));
     const unmatched = rows.filter((x) => !x.unitId && (x.month === thisM || x.month === lastM)).map((x) => ({ row: x.row, tenant: x.tenant, amount: x.amount, paidOn: x.paidOn, note: x.note }));
     return { thisMonth: thisM, lastMonth: lastM, units: month(thisM), last: month(lastM), other: other, unmatched: unmatched,
