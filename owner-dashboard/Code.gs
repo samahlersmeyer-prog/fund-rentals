@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-05a';
+const CODE_VERSION = '2026-12-06a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -170,6 +170,9 @@ const OWNER_TEAM_TAB = 'Owner Team'; // Name, Phone, Email for Sam and Jack: who
 const RENT_TAB = 'Owner Rent';
 const RENT_HEAD = ['Month', 'Unit ID', 'Unit', 'Tenant', 'Amount', 'Paid on', 'Kind', 'Method', 'Note', 'Ref', 'Added'];
 const RENT_KINDS = ['Rent', 'Other'];
+// Late rent: what each tenant said about when they'll pay. Rows are only added, so the last one per tenant and month wins.
+const PLAN_TAB = 'Owner Rent Follow-ups';
+const PLAN_HEAD = ['Month', 'Unit ID', 'Unit', 'Tenant', 'Promised by', 'Amount', 'Note', 'Updated', 'By'];
 const INBOX_TAB = 'Owner Tenant Inbox';
 const INBOX_HEAD = ['When', 'Unit ID', 'Unit', 'Tenant', 'Phone', 'Kind', 'Message', 'Urgent', 'Status', 'Hub link'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -211,6 +214,7 @@ const OWNER_ACTIONS = {
   testText: () => testText,
   markRentPaid: () => markRentPaid,
   removeRentRow: () => removeRentRow,
+  saveRentPlan: () => saveRentPlan,
   scanRentNow: () => scanRentNow,
   repairFromInbox: () => repairFromInbox,
   getMarket: () => getMarket,
@@ -1831,7 +1835,7 @@ function dealsBook_(tab) {
 // Tenants, rent, to-dos, notes, contacts, bills, texts, homes and balances live in the all-years sheet
 // (DEALS_SHEET_ID), so pointing PNL_SHEET_ID at a new year's P&L doesn't leave them behind. Each tab is
 // copied over from the P&L the first time it's asked for (dealsBook_ does the move).
-const RECORD_TABS = [TODO_TAB, BALANCE_TAB, TENANT_TAB, RENTAL_NOTES_TAB, OWNER_TEAM_TAB, RENT_TAB, INBOX_TAB,
+const RECORD_TABS = [TODO_TAB, BALANCE_TAB, TENANT_TAB, RENTAL_NOTES_TAB, OWNER_TEAM_TAB, RENT_TAB, PLAN_TAB, INBOX_TAB,
   'Owner Projects', 'Owner Contacts', 'Owner Contact Log', 'Owner Utility Accounts', 'Owner Utility Bills',
   'Owner Text Log', 'Owner Properties'];
 // Owner Balance Sheet stays in the P&L for now: its formulas point at the hand-kept Owner Loans tab there.
@@ -3598,6 +3602,7 @@ function rentData_(ss, units, tenants) {
     const lastM = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth() - 1, 1), tz, 'yyyy-MM');
     const rows = readRent_(ss);
     const owed = rentDueByUnit_(tenants);
+    const plans = readRentPlans_(ss);
     const leasedIds = {}; (units || []).forEach((u) => { if (owed.due[u.id]) leasedIds[u.id] = u; });
     const month = (m) => Object.keys(leasedIds).map((id) => {
       const u = leasedIds[id];
@@ -3609,7 +3614,7 @@ function rentData_(ss, units, tenants) {
       const lateFrom = new Date(dueDate.getTime() + (CONFIG.RENT_GRACE_DAYS || 3) * 864e5);
       const status = paid >= due - 1 ? 'Paid' : now >= lateFrom ? (paid > 0 ? 'Partial' : 'Late') : (paid > 0 ? 'Partial' : 'Due');
       return { unitId: id, unit: u.name, address: u.address, due: due, paid: Math.round(paid * 100) / 100, status: status,
-        dueDate: Utilities.formatDate(dueDate, tz, 'yyyy-MM-dd'), payments: pays.map((x) => ({ row: x.row, amount: x.amount, paidOn: x.paidOn, method: x.method, tenant: x.tenant, note: x.note })) };
+        dueDate: Utilities.formatDate(dueDate, tz, 'yyyy-MM-dd'), plans: plans.filter((p) => p.unitId === id && p.month === m), payments: pays.map((x) => ({ row: x.row, amount: x.amount, paidOn: x.paidOn, method: x.method, tenant: x.tenant, note: x.note })) };
     });
     const other = rows.filter((x) => x.kind === 'Other' && (x.month === thisM || x.month === lastM)).map((x) => ({ row: x.row, unitId: x.unitId, unit: x.unit, tenant: x.tenant, amount: x.amount, paidOn: x.paidOn, note: x.note }));
     const unmatched = rows.filter((x) => !x.unitId && (x.month === thisM || x.month === lastM)).map((x) => ({ row: x.row, tenant: x.tenant, amount: x.amount, paidOn: x.paidOn, note: x.note }));
@@ -3618,6 +3623,40 @@ function rentData_(ss, units, tenants) {
   } catch (e) {
     return { error: e && e.message ? e.message : String(e), units: [], last: [] };
   }
+}
+
+/** Latest word from each late tenant: "month|unit|tenant" → their newest row. A row with no date and no note clears it. */
+function readRentPlans_(ss) {
+  const sh = ss.getSheetByName(PLAN_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const tz = Session.getScriptTimeZone();
+  const day = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : String(x || '').trim());
+  const month = (x) => (x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM') : String(x || '').trim().slice(0, 7));
+  const last = {};
+  sh.getRange(2, 1, sh.getLastRow() - 1, PLAN_HEAD.length).getValues().forEach((r) => {
+    const p = { month: month(r[0]), unitId: String(r[1] || '').trim(), tenant: String(r[3] || '').trim(), promised: day(r[4]),
+      amount: num_(r[5]), note: String(r[6] || ''), updated: day(r[7]), by: String(r[8] || '') };
+    if (p.month && p.unitId) last[p.month + '|' + p.unitId + '|' + p.tenant.toLowerCase()] = p;
+  });
+  return Object.keys(last).map((k) => last[k]).filter((p) => p.promised || p.note);
+}
+
+/** "Update" on a late rent row: when the tenant says they'll pay, and what was said. */
+function saveRentPlan(x) {
+  const email = requireOwner_();
+  x = x || {};
+  const ss = pnl_();
+  const u = (readListings_(ss).units || []).find((v) => v.id === x.unitId);
+  if (!u) throw new Error('Pick a rental.');
+  if (!/^\d{4}-\d{2}$/.test(String(x.month || ''))) throw new Error('Pick the month.');
+  const promised = String(x.promised || '');
+  if (promised && !/^\d{4}-\d{2}-\d{2}$/.test(promised)) throw new Error('Pick the date they said they\'ll pay.');
+  const amount = x.amount === '' || x.amount == null ? '' : num_(x.amount);
+  let sh = ss.getSheetByName(PLAN_TAB);
+  if (!sh) { sh = ss.insertSheet(PLAN_TAB); sh.appendRow(PLAN_HEAD); sh.setFrozenRows(1); sh.getRange('A:A').setNumberFormat('@'); sh.getRange('E:E').setNumberFormat('@'); }
+  sh.appendRow([x.month, u.id, u.name, cellText_(String(x.tenant || '').slice(0, 80)), promised, amount, cellText_(String(x.note || '').slice(0, 300)),
+    Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'), ownerName_(email)]);
+  return true;
 }
 
 /** "Mark paid" on the dashboard: Venmo, check, cash or anything Innago didn't email about. */

@@ -106,7 +106,17 @@
         (open ? threadHtml(c) : "") + "</li>";
     }).join("") + "</ul>";
   }
+  // Rent rows ask for a tenant's last text with data-lm-last="phone10,phone10" (their 1:1 or a group they're in).
+  function fillLast() {
+    if (!S.convos) return;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-lm-last]"), function (el) {
+      var keys = el.getAttribute("data-lm-last").split(",");
+      var c = S.convos.filter(function (c) { return c.group ? (c.members || []).some(function (m) { return keys.indexOf(key10(m)) >= 0; }) : keys.indexOf(key10(c.phone)) >= 0; })[0];
+      el.textContent = c && c.lastPreview ? "Last text " + when(c.lastActivityAt) + ": " + c.lastPreview : "";
+    });
+  }
   function paint() {
+    fillLast();
     var box = document.getElementById("liveMsgs");
     if (!box) return;
     box.innerHTML = html();

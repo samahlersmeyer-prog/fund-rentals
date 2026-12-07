@@ -421,7 +421,7 @@
     if (compact) {
       var bad = list.filter(function (x) { return x.status === "Late" || x.status === "Partial"; });
       if (!bad.length) return "";
-      return '<section class="card rentc compact"><div class="today-head"><div><h2>Rent · ' + mName + '</h2><p class="sub"><b>' + bad.length + "</b> late or short, " + money(owed) + " still out.</p></div>" +
+      return '<section class="card rentc compact"><div class="today-head"><div><h2>Rent · ' + mName + '</h2><p class="sub"><b>' + bad.length + "</b> late or short, " + money(owed) + " still out" + planCount(bad) + ".</p></div>" +
         '<button type="button" class="act" data-goto="rentals" data-focus=".rentc.full">All rent</button></div>' + bad.map(rentRow).join("") + "</section>";
     }
     var h = '<section class="card rentc full"><div class="today-head"><div><h2>Rent · ' + mName + "</h2>" +
@@ -437,13 +437,36 @@
     h += '<div class="acts" style="margin-top:12px"><button type="button" class="act" data-rent-scan>Check Innago now</button>' + (R.scanned ? '<span class="m" style="align-self:center">Last checked ' + new Date(R.scanned).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + "</span>" : "") + "</div>";
     return h + "</section>";
   }
+  // Late rent follow-ups: who said they'd pay when (Owner Rent Follow-ups tab), plus their last text on the business line.
+  var dayFmt = function (s) { var d = parseDate(s); return d ? d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) : ""; };
+  var todayKey = function () { var d = new Date(); return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); };
+  function planCount(bad) {
+    var broke = bad.filter(function (x) { return (x.plans || []).some(function (p) { return p.promised && p.promised < todayKey(); }); }).length;
+    var none = bad.filter(function (x) { return !(x.plans || []).length; }).length;
+    return (none ? " · <b>" + none + "</b> with no word yet" : "") + (broke ? ' · <b class="late">' + broke + " missed their date</b>" : "");
+  }
+  function unitTenants(id) { return ((LAST && LAST.tenants) || []).filter(function (t) { return t.unitId === id; }); }
+  function planLines(x) {
+    if (x.status === "Paid" || x.status === "Due") return "";
+    var plans = x.plans || [], today = todayKey();
+    var h = plans.length ? plans.map(function (p) {
+      var missed = p.promised && p.promised < today;
+      return '<span class="plan' + (missed ? " missed" : "") + '">' + (p.tenant ? "<b>" + esc(p.tenant.split(" ")[0]) + "</b> " : "") +
+        (p.promised ? (missed ? "said by " : "paying by ") + "<b>" + dayFmt(p.promised) + "</b>" : "no date yet") + (p.amount ? " · " + money(p.amount) : "") +
+        (missed ? ' <span class="pill neg">Date passed</span>' : "") + (p.note ? '<span class="pn">' + esc(p.note) + "</span>" : "") +
+        '<span class="pn m">' + esc([p.by, p.updated ? dayFmt(p.updated) : ""].filter(Boolean).join(" · ")) + "</span></span>";
+    }).join("") : '<span class="plan none">No word yet on when they\'ll pay</span>';
+    var phones = unitTenants(x.unitId).map(function (t) { var k = String(t.phone || "").replace(/\D/g, "").slice(-10); return k.length === 10 ? k : ""; }).filter(Boolean);
+    return h + (phones.length ? '<span class="m lasttext" data-lm-last="' + phones.join(",") + '"></span>' : "");
+  }
   function rentRow(x) {
     var pays = (x.payments || []).map(function (p) { return money(p.amount) + " " + esc(p.method || "") + (p.paidOn ? " " + esc(fmtDate(parseDate(p.paidOn)).replace(/, \d{4}$/, "")) : ""); }).join(", ");
     var month = (x.dueDate || "").slice(0, 7);
     return '<div class="rrow" data-rent-unit="' + esc(x.unitId) + '"><span><b>' + esc(x.unit) + '</b><span class="m">' +
-      money(x.paid) + " of " + money(x.due) + (pays ? " · " + pays : "") + "</span></span>" +
+      money(x.paid) + " of " + money(x.due) + (pays ? " · " + pays : "") + "</span>" + planLines(x) + "</span>" +
       '<span class="r"><span class="pill ' + RENT_PILL[x.status] + '">' + x.status + "</span>" +
-      (x.status !== "Paid" ? '<button type="button" class="act" data-rent-mark="' + esc(x.unitId) + '" data-month="' + month + '" data-left="' + Math.max(0, Math.round((x.due - x.paid) * 100) / 100) + '" data-name="' + esc(x.unit) + '">Mark paid</button>' : "") + "</span></div>";
+      (x.status !== "Paid" ? '<button type="button" class="act" data-rent-mark="' + esc(x.unitId) + '" data-month="' + month + '" data-left="' + Math.max(0, Math.round((x.due - x.paid) * 100) / 100) + '" data-name="' + esc(x.unit) + '">Mark paid</button>' : "") +
+      (x.status === "Late" || x.status === "Partial" ? '<button type="button" class="act" data-rent-plan="' + esc(x.unitId) + '" data-month="' + month + '">Update</button>' : "") + "</span></div>";
   }
   function rentDialog(btn) {
     var dl = $("rentDlg");
@@ -458,8 +481,26 @@
       '<div class="acts"><button type="submit" class="act primary" value="save">Save</button><button type="button" class="act" data-close-dlg>Cancel</button></div></form>';
     dl.showModal();
   }
+  function planDialog(btn) {
+    var id = btn.getAttribute("data-rent-plan"), m = btn.getAttribute("data-month");
+    var R = (LAST && LAST.rent) || {}, x = (R.units || []).concat(R.last || []).filter(function (u) { return u.unitId === id && (u.dueDate || "").slice(0, 7) === m; })[0] || {};
+    var ts = unitTenants(id), p = (x.plans || [])[0] || {};
+    var dl = $("planDlg");
+    if (!dl) { dl = document.createElement("dialog"); dl.id = "planDlg"; dl.className = "pdlg"; document.body.appendChild(dl); }
+    dl.innerHTML = '<form method="dialog" class="rent-form" id="planForm" data-unit="' + esc(id) + '" data-month="' + esc(m) + '">' +
+      "<h2>Where's the rent?</h2><p class=\"sub\">" + esc(x.unit || id) + " · " + FULL[+m.slice(5) - 1] + " · " + money(Math.max(0, (x.due || 0) - (x.paid || 0))) + " still out</p>" +
+      '<label>Who<select name="tenant">' + (ts.length > 1 ? '<option value="">Whole home</option>' : "") + ts.map(function (t) { return "<option" + (t.name === p.tenant ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") + "</select></label>" +
+      '<label>Says they\'ll pay by<input name="promised" type="date" value="' + esc(p.promised || "") + '"></label>' +
+      '<label>Amount coming (optional)<input name="amount" inputmode="decimal" value="' + esc(p.amount || "") + '"></label>' +
+      '<label>What they said<textarea name="note" maxlength="300" rows="3" placeholder="e.g. Paying the rest Friday by Venmo">' + esc(p.note || "") + "</textarea></label>" +
+      '<p class="m">Clear the date and the note to take it off.</p>' +
+      '<div class="acts"><button type="submit" class="act primary" value="save">Save</button><button type="button" class="act" data-close-dlg>Cancel</button></div></form>';
+    dl.showModal();
+  }
   document.addEventListener("click", function (e) {
     var t = e.target; if (!t.closest) return;
+    var pl = t.closest("[data-rent-plan]");
+    if (pl) { planDialog(pl); return; }
     var v = t.closest("[data-rentview]");
     if (v) { rentView = v.getAttribute("data-rentview"); if (LAST) { var y = window.scrollY; render(LAST); window.scrollTo(0, y); } return; }
     var mk = t.closest("[data-rent-mark]");
@@ -480,6 +521,15 @@
       FundAPI.run.withSuccessHandler(function (r) { toast(r.added ? r.added + " new payment" + (r.added === 1 ? "" : "s") + " filed." : "Nothing new from Innago."); load(); })
         .withFailureHandler(function (err) { sc.disabled = false; sc.textContent = "Check Innago now"; toast(errText(err)); }).scanRentNow();
     }
+  });
+  document.addEventListener("submit", function (e) {
+    if (e.target.id !== "planForm") return;
+    e.preventDefault();
+    var f = e.target, fd = new FormData(f), btn = f.querySelector("[type=submit]");
+    btn.disabled = true; btn.textContent = "Saving…";
+    FundAPI.run.withSuccessHandler(function () { $("planDlg").close(); toast("Saved."); load(); })
+      .withFailureHandler(function (err) { btn.disabled = false; btn.textContent = "Save"; toast(errText(err)); })
+      .saveRentPlan({ unitId: f.getAttribute("data-unit"), month: f.getAttribute("data-month"), tenant: fd.get("tenant"), promised: fd.get("promised"), amount: fd.get("amount"), note: fd.get("note") });
   });
   document.addEventListener("submit", function (e) {
     if (e.target.id !== "rentForm") return;
@@ -2503,7 +2553,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-05a"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-06a"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
