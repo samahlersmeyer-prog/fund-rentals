@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08h';
+const CODE_VERSION = '2026-12-08i';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -1891,7 +1891,7 @@ const DEAL_FIELDS = [
 ].concat(REHAB.map((r) => [r[0], r[1], 'n'])).concat([
   ['extraLines', 'Extra rehab lines'],
   ['gcNotes', 'GC notes'], ['bidUpdated', 'Bid updated'], ['holdPct', 'Hold & close %', 'n'], ['targetProfit', 'Target profit', 'n'],
-  ['method', 'Method'], ['notes', 'Notes'],
+  ['method', 'Method'], ['notes', 'Notes'], ['star', 'Star'],
   // Snapshot of the dashboard's appraiser check, saved with the deal so the GC page can show the same scenarios.
   ['apprEst', 'Likely appraisal', 'n'], ['apprSafe', 'Appraisal-safe ARV', 'n'], ['apprOdds', 'Appraisal odds %', 'n'],
 ]);
@@ -2009,6 +2009,7 @@ function readDeals_(sh) {
     // Older rows: the sheet turned "3/1" into a date. Read beds/baths back out of the lead text instead.
     if (/^\d{4}-\d{2}-\d{2}$/.test(d.bedsBaths)) d.bedsBaths = (d.lead && parseLeadRules_(d.lead).bedsBaths) || '';
     d.extraLines = textToLines_(d.extraLines);
+    d.star = /^true$/i.test(d.star);
     return d;
   }).filter((d) => d.id).reverse(); // newest first
 }
@@ -2032,6 +2033,7 @@ function cellValue_(field, val) {
   if (f[2] === 'n') { if (val === '' || val == null) return ''; const n = num_(val); return Math.max(-1e9, Math.min(1e9, n)); }
   if (field === 'status') return DEAL_STATUSES.indexOf(val) >= 0 ? val : 'New';
   if (field === 'method') return val === '70' ? '70' : 'profit';
+  if (field === 'star') return val === true || /^true$/i.test(val);
   if (field === 'rehabLevel') return CONFIG.REHAB_PER_SQFT[val] ? val : '';
   if (field === 'extraLines') return cellText_(linesToText_(val));
   if (field === 'photoLink') return /^https?:\/\//i.test(String(val || '').trim()) ? String(val).trim().slice(0, 1000) : '';

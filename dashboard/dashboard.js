@@ -185,6 +185,24 @@
     if (b) showTab(b.getAttribute("data-tab"));
   });
 
+  // One line at the top of each tab saying what it's for, until that person taps Got it (remembered on this device).
+  var TAB_HINT = {
+    today: "Everything that needs someone this week. Red at the top first; if it's not yours, Sam has it.",
+    rentals: "Tenants and houses: who paid (Rent), every unit and lease (Homes), tenant texts, applicants and the calendar.",
+    deals: "Houses we might buy. Look at starred deals and anything marked Works or Close; the pill shows the most we should pay.",
+    money: "How the Fund is doing. Overview has the health numbers; the other views are the details behind them.",
+    growth: "The long-term plan and where we stand. Connections is Sam's check that the systems are running.",
+    taxes: "The year-end package for Derrick. Only needed in January and February.",
+  };
+  function hintOff(id) { try { return localStorage.getItem("fundHintOff_" + id) === "1"; } catch (e) { return false; } }
+  function tabHint(id) {
+    return TAB_HINT[id] && !hintOff(id) ? '<p class="tab-hint"><span>' + TAB_HINT[id] + '</span><button type="button" data-hint-off="' + id + '">Got it</button></p>' : "";
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-hint-off]"); if (!b) return;
+    try { localStorage.setItem("fundHintOff_" + b.getAttribute("data-hint-off"), "1"); } catch (err) { /* hint just comes back next time */ }
+    b.parentNode.remove();
+  });
   function render(d) {
     LAST = d;
     if (d.sheet && d.sheet.url) { var a = $("sheetLink"); a.href = d.sheet.url; a.hidden = false; }
@@ -380,7 +398,7 @@
     html += '<nav class="tabs" role="tablist"><div class="tabs-in">' + TABS.map(function (t) {
       return '<button type="button" role="tab" data-tab="' + t[0] + '" aria-selected="' + (t[0] === tab) + '">' + TAB_IC[t[0]] + "<span>" + t[1] + "</span>" + (t[2] ? ' <span class="badge">' + t[2] + "</span>" : "") + "</button>";
     }).join("") + '</div></nav><div class="wrap">';
-    var panel = function (id) { return '<div class="panel" role="tabpanel" data-panel="' + id + '"' + (id === tab ? "" : " hidden") + ">"; };
+    var panel = function (id) { return '<div class="panel" role="tabpanel" data-panel="' + id + '"' + (id === tab ? "" : " hidden") + ">" + tabHint(id); };
 
     // ----- Today: rent that's late, everything that needs someone, and the shared to-do list -----
     html += panel("today") + rentCard(d, true) + todayCard(d, TODAY) + "</div>";
@@ -1161,8 +1179,8 @@
     var arvHigh = C.n && C.diff != null && C.diff > 0.1;
     var added = parseDate(String(d.added || "").slice(0, 10));
     var comps = compsLink(d);
-    var s = '<details class="deal" data-deal="' + esc(d.id) + '" data-status="' + esc(d.status) + '" data-spread="' + (M.spread == null ? "" : M.spread) + '">';
-    s += "<summary><span><b>" + esc(d.address || "No address yet") + '</b><br><span class="m">' +
+    var s = '<details class="deal' + (d.star ? " starred" : "") + '" data-deal="' + esc(d.id) + '" data-status="' + esc(d.status) + '" data-spread="' + (M.spread == null ? "" : M.spread) + '"' + (d.star ? ' data-star="1"' : "") + ">";
+    s += '<summary><span><button type="button" class="mk-star" data-deal-star aria-pressed="' + !!d.star + '" aria-label="' + (d.star ? "Unstar" : "Star") + " " + esc(String(d.address || "deal").split(",")[0]) + '">' + (d.star ? "★" : "☆") + "</button><b>" + esc(d.address || "No address yet") + '</b><br><span class="m">' +
       [d.from, d.asking != null ? "Asking " + money(d.asking) : "", d.arv != null ? "ARV " + money(d.arv) : "", d.yearBuilt ? "Built " + d.yearBuilt : "", added ? "Added " + fmtDate(added) : ""].filter(Boolean).map(esc).join(" · ") + "</span></span>" +
       '<span class="pills"><span class="pill ' + (DEAL_PILL[d.status] || "plain") + '">' + esc(d.status) + "</span>" +
       (M.ready && !dealDone(d.status) ? '<span class="pill ' + M.cls + '">' + (M.word ? M.word + " · " : "") + (M.max > 0 ? "max " + short(M.max) : "no price works") + (M.est ? " est." : "") + "</span>" : "") +
@@ -1284,6 +1302,7 @@
     if (box) {
       var order = {}; (DEALS.list || []).forEach(function (x, i) { order[x.id] = i; });
       [].slice.call(box.children).sort(function (a, b) {
+        if (!a.hasAttribute("data-star") !== !b.hasAttribute("data-star")) return a.hasAttribute("data-star") ? -1 : 1; // starred deals stay on top
         if (dealSort === "best") {
           var sa = a.getAttribute("data-spread"), sb2 = b.getAttribute("data-spread");
           if ((sa === "") !== (sb2 === "")) return sa === "" ? 1 : -1;
@@ -1426,6 +1445,18 @@
     if (fb) { dealFilter = fb.getAttribute("data-deal-filter"); applyDealFilter(); return; }
     if (t.closest("[data-deal-sort]")) { dealSort = dealSort === "best" ? "new" : "best"; applyDealFilter(); return; }
     var card = t.closest("details.deal"); if (!card) return;
+    if (t.closest("[data-deal-star]")) {
+      e.preventDefault(); // don't open or close the card
+      var sd = (DEALS.list || []).filter(function (x) { return x.id === card.getAttribute("data-deal"); })[0]; if (!sd) return;
+      var setStar = function (on) {
+        sd.star = on; card.classList.toggle("starred", on); card.toggleAttribute("data-star", on);
+        var b = card.querySelector("[data-deal-star]"); b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "★" : "☆";
+        applyDealFilter();
+      };
+      setStar(!sd.star);
+      FundAPI.run.withSuccessHandler(function () {}).withFailureHandler(function (err) { setStar(!sd.star); toast(errText(err)); }).updateDeal(sd.id, { star: sd.star });
+      return;
+    }
     var mb = t.closest(".seg [data-method]");
     if (mb) {
       [].forEach.call(mb.parentNode.children, function (b) { b.setAttribute("aria-pressed", String(b === mb)); });
@@ -2739,7 +2770,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-08h"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-08i"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
