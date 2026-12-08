@@ -1938,6 +1938,7 @@
       recent.forEach(function (c) { c.dist = c.lat && c.lon ? miles(d.lat, d.lon, c.lat, c.lon) : null; });
       pool = recent.filter(function (c) { return c.dist != null && c.dist <= radius; });
       if (pool.length < 3) { radius *= 2; pool = recent.filter(function (c) { return c.dist != null && c.dist <= radius; }); }
+      if (!pool.length) { radius = 3; pool = recent.filter(function (c) { return c.dist != null && c.dist <= radius; }); }   // out in the country
       if (pool.length) area = "within " + radius + " mi";
     }
     if (!area) {
@@ -1975,7 +1976,7 @@
     var pull = DEALS.rentcast
       ? '<div class="acts" style="margin-top:8px"><button type="button" class="act" data-pull-comps>Pull sold comps</button><span class="m" style="align-self:center">County-recorded sales near this house, last ' + (COMPS.months || 12) + " months · " + (DEALS.rentcastUsed || 0) + " of " + (DEALS.rentcastLimit || 50) + " lookups used this month</span></div>"
       : '<p class="m" style="margin:8px 0 0">Add a free RentCast key to pull county-recorded sales near any house with one tap (setup in the README).</p>';
-    if (!C.n) return h + '<p class="m" style="margin:0">' + esc(C.reason) + "</p>" + pull;
+    if (!C.n) return h + '<p class="m" style="margin:0">' + esc(C.reason) + "</p>" + pull + dealCompAdd(d, true);
     var their = +d.arv || 0, ws = +d.wsArv || 0;
     var cls = C.diff == null ? "mid" : C.diff > 0.1 ? "neg" : C.diff > 0.03 ? "mid" : "pos";
     var word = C.diff == null ? "No ARV on the deal yet." : Math.abs(C.diff) <= 0.03 ? "The ARV is in line with comps." : C.diff > 0 ? "The ARV is " + pct(C.diff) + " over what comps support." : "The ARV is " + pct(-C.diff) + " under comps (conservative).";
@@ -1988,7 +1989,25 @@
       C.comps.map(function (c) { var ap = C.adjP(c); return '<tr title="' + esc(c.notes || "") + '"><td>' + esc(c.address.split(",")[0]) + "</td>" + (showDist ? "<td>" + (c.dist != null ? c.dist.toFixed(2) : "—") + "</td>" : "") + "<td>" + (c.sold ? esc(c.sold.slice(5).replace("-", "/") + "/" + c.sold.slice(2, 4)) : "—") + "</td><td>" + money(c.price) + (ap !== c.price ? '<br><span class="m">' + (ap > c.price ? "+" : "−") + money(Math.abs(ap - c.price)) + "</span>" : "") + "</td><td>" + (c.beds != null ? c.beds + "/" + (c.baths != null ? c.baths : "?") : "—") + "</td><td>" + c.sqft.toLocaleString("en-US") + "</td><td>$" + Math.round(ap / c.sqft) + "</td><td>" + esc(c.condition || "—") + "</td></tr>"; }).join("") + "</tbody></table></div>";
     h += '<div class="acts">' + (their !== C.arv ? '<button type="button" class="act primary" data-use-comps="' + C.arv + '">Use comps ARV (' + short(C.arv) + ")</button>" : "") +
       (C.diff != null && C.diff > 0.03 ? '<button type="button" class="act" data-pushback>Copy pushback text</button>' : "") + "</div></div>";
-    return h + pull;
+    return h + pull + dealCompAdd(d, false);
+  }
+  // Add sold comps you found yourself (Zillow, Redfin, MLS) right on the deal. They land in Owner Comps like any comp,
+  // so the comps table and the appraiser check use them the same as pulled ones. Open when the deal has none.
+  function dealCompAdd(d, open) {
+    var tail = String(d.address || "").split(",").slice(1).join(",").trim();
+    return '<details class="paste"' + (open ? " open" : "") + '><summary class="linkbtn">Add sold comps you found</summary>' +
+      '<p class="m">Type the sales from Zillow\'s sold list' + (tail ? " (street is enough; " + esc(tail) + " gets added)" : "") + '. Mark flips and redone houses Renovated.</p>' +
+      '<form class="fields comp-add" data-deal-comp-add>' +
+      '<label class="wide">Address<input type="text" name="address" placeholder="11800 Hood St" autocomplete="off"></label>' +
+      '<label>Sold price<input type="text" name="price" inputmode="decimal" autocomplete="off"></label>' +
+      '<label>Sq ft<input type="text" name="sqft" inputmode="numeric" autocomplete="off"></label>' +
+      '<label>Sold date<input type="date" name="sold"></label>' +
+      '<label>Beds/baths<input type="text" name="bb" placeholder="3/2" autocomplete="off"></label>' +
+      '<label>Condition<select name="condition">' + (COMPS.conditions || ["Renovated", "Average", "As-is"]).map(function (c) { return "<option>" + c + "</option>"; }).join("") + "</select></label>" +
+      '<label>&nbsp;<button type="submit" class="act primary" style="justify-content:center">Add comp</button></label></form>' +
+      '<p class="m" style="margin:8px 0 4px">Or paste several (address, sold price, sq ft, sold date, beds, baths, condition per line):</p>' +
+      '<textarea rows="3" data-deal-comp-paste placeholder="11800 Hood St, 215000, 1480, 2026-09-12, 3, 2, Renovated"></textarea>' +
+      '<div class="save-bar"><button type="button" class="act" data-deal-comp-save>Save pasted comps</button><span class="m" data-deal-comp-msg></span></div></details>';
   }
   // ---------- Appraiser check: what a lender's appraiser will likely put on this house after the flip ----------
   // Works like the Fund's own appraisals did (settings and history in Code.gs, CONFIG.APPRAISAL): the closest,
@@ -2007,11 +2026,16 @@
     var sqft = +d.sqft || 0, zip = zipOf(d.address), arv = +d.arv || 0, sb = bedsBathsOf(d.bedsBaths);
     if (!sqft) return null;
     var cut = compCutoff(), now = Date.now(), band = COMPS.band || 0.25;
-    var pool = (COMPS.list || []).filter(function (c) {
-      if (c.condition === "As-is" || (c.sold && c.sold < cut) || Math.abs(c.sqft / sqft - 1) > band) return false;
-      c._d = d.lat && d.lon && c.lat && c.lon ? miles(d.lat, d.lon, c.lat, c.lon) : null;
-      return c._d != null ? c._d <= A.MILES : !!zip && c.zip === zip;
-    });
+    var within = function (mi) {
+      return (COMPS.list || []).filter(function (c) {
+        if (c.condition === "As-is" || (c.sold && c.sold < cut) || Math.abs(c.sqft / sqft - 1) > band) return false;
+        c._d = d.lat && d.lon && c.lat && c.lon ? miles(d.lat, d.lon, c.lat, c.lon) : null;
+        return c._d != null ? c._d <= mi : !!zip && c.zip === zip;
+      });
+    };
+    // Rural houses often have nothing within a mile; appraisers go farther out there, and so do we (less sure).
+    var pool = within(A.MILES), wide = false;
+    if (!pool.length) { pool = within(3); wide = pool.length > 0; }
     if (!pool.length) return null;
     var rows = pool.map(function (c) {
       var cb = { beds: c.beds, baths: c.baths };
@@ -2046,8 +2070,8 @@
     var mean = adjs.reduce(function (a, b) { return a + b; }, 0) / adjs.length;
     var spread = Math.sqrt(adjs.reduce(function (t, x) { return t + (x - mean) * (x - mean); }, 0) / adjs.length) / mean;
     // How sure: the method's usual miss, widened for thin or mixed data.
-    var miss = A.MISS, why = [];
-    if (use.length < 3) { miss += 0.03; why.push("only " + use.length + " similar sale" + (use.length > 1 ? "s" : "") + " within " + A.MILES + " mi"); }
+    var miss = A.MISS + (wide ? 0.02 : 0), why = wide ? ["nothing within " + A.MILES + " mi, so comps out to 3 mi"] : [];
+    if (use.length < 3) { miss += 0.03; why.push("only " + use.length + " similar sale" + (use.length > 1 ? "s" : "") + " within " + (wide ? 3 : A.MILES) + " mi"); }
     if (reno < 2) { miss += 0.03; why.push(reno ? "only 1 comp marked Renovated" : "no comps marked Renovated, so these could be dated houses or flips"); }
     if (use.filter(function (r) { return r.months > A.PREFER_MONTHS; }).length > use.length / 2) { miss += 0.01; why.push("most comps are over " + A.PREFER_MONTHS + " months old"); }
     if (spread > 0.1) { miss += 0.02; why.push("the comps disagree (adjusted " + short(lo) + " to " + short(hi) + ")"); }
@@ -2064,7 +2088,7 @@
   function appraiserHtml(d) {
     var P = appraiserCheck(d);
     var h = '<div class="h3" style="margin-top:14px"><span>Appraiser check</span><span class="m">How a lender\'s appraiser would likely see it</span></div>';
-    if (!P) return h + '<p class="m" style="margin:0">Needs the square footage and sold comps within a mile (pull or add them above).</p>';
+    if (!P) return h + '<p class="m" style="margin:0">Needs the square footage and similar-size sold comps nearby (pull them, or add the ones you found on Zillow above).</p>';
     var cls = P.level === "High" ? "pos" : P.level === "Medium" ? "mid" : "neg";
     var sgn = function (n) { return n ? (n > 0 ? "+" : "−") + money(Math.abs(n)) : "—"; };
     h += '<div class="compbox"><div class="comp-nums"><div><span class="l">Likely appraisal</span><b>' + money(P.est) + '</b></div><div><span class="l">Adjusted range</span><b>' + short(P.lo) + "–" + short(P.hi) + "</b></div>" +
@@ -2129,7 +2153,7 @@
       pc.disabled = true; pc.textContent = "Pulling…";
       FundAPI.run.withSuccessHandler(function (r) {
         openDeal = pcard.getAttribute("data-deal");
-        window.alert(r.found ? r.found + " sales found nearby, " + r.added + " new" + (r.flips ? " (" + r.flips + " flips marked Renovated)" : "") + ". " + r.used + " of " + r.limit + " lookups used this month." : "No recorded sales nearby in the last " + (COMPS.months || 12) + " months. " + r.used + " of " + r.limit + " lookups used this month.");
+        window.alert(r.found ? r.found + " sales found " + (r.miles > 1 ? "within " + r.miles + " miles (nothing within 1)" : "nearby") + ", " + r.added + " new" + (r.flips ? " (" + r.flips + " flips marked Renovated)" : "") + ". " + r.used + " of " + r.limit + " lookups used this month." : "No recorded sales within " + (r.miles || 1) + " miles in the last " + (COMPS.months || 12) + " months. Add the ones you see on Zillow under \"Add sold comps you found\". " + r.used + " of " + r.limit + " lookups used this month.");
         load();
       }).withFailureHandler(function (err) { pc.disabled = false; pc.textContent = "Pull sold comps"; window.alert(errText(err)); }).pullComps(pcard.getAttribute("data-deal"));
       return;
@@ -2636,6 +2660,32 @@
     FundAPI.run.withSuccessHandler(function (res) { compDraft = { msg: "" }; if (!res.added) window.alert("That sale is already in the comps tab."); load(); })
       .withFailureHandler(function (err) { b.disabled = false; b.textContent = "Add comp"; msg.textContent = errText(err); }).addComps([row]);
   });
+  // Comps added from a deal: a bare street gets the deal's city and zip, then they save and the deal redraws with them.
+  function saveDealComps(card, rows, btn, label) {
+    var d = collectDealFull(card), tail = String(d.address || "").split(",").slice(1).join(",").trim(), z = zipOf(d.address);
+    var msg = card.querySelector("[data-deal-comp-msg]");
+    rows.forEach(function (r) { if (!zipOf(r.address) && tail) r.address = r.address.split(",")[0].trim() + ", " + tail; r.zip = zipOf(r.address) || z; r.source = r.source || "Entered by hand"; });
+    btn.disabled = true; btn.textContent = "Saving…";
+    FundAPI.run.withSuccessHandler(function (res) {
+      openDeal = card.getAttribute("data-deal");
+      if (!res.added) window.alert(res.duplicates ? "Already in the comps tab." : "Nothing saved: each comp needs an address, sold price and square feet.");
+      load();
+    }).withFailureHandler(function (err) { btn.disabled = false; btn.textContent = label; if (msg) msg.textContent = errText(err); }).addComps(rows);
+  }
+  document.addEventListener("submit", function (e) {
+    var f = e.target; if (!f.matches || !f.matches("[data-deal-comp-add]")) return;
+    e.preventDefault();
+    var g = function (n) { return f.elements[n].value.trim(); }, bb = bedsBathsOf(g("bb"));
+    var row = { address: g("address"), price: numIn(g("price")), sqft: numIn(g("sqft")), sold: g("sold"), beds: bb.beds || "", baths: bb.baths || "", condition: g("condition") };
+    if (!row.address || !(row.price > 1000) || !(row.sqft > 100)) { window.alert("Address, sold price and square feet are needed."); return; }
+    saveDealComps(f.closest("details.deal"), [row], f.querySelector("button"), "Add comp");
+  });
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-deal-comp-save]"); if (!b) return;
+    var card = b.closest("details.deal"), box = card.querySelector("[data-deal-comp-paste]"), r = parseComps(box.value);
+    if (!r.rows.length) { card.querySelector("[data-deal-comp-msg]").textContent = r.msg; return; }
+    saveDealComps(card, r.rows, b, "Save pasted comps");
+  });
 
   // ---------- Expenses: utility bills split to each house by account number ----------
   // ---- Past years: every P&L side by side, operating costs vs. capital spending (loaded when Money opens) ----
@@ -2687,7 +2737,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-08b"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-08c"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };

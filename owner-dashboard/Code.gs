@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08b';
+const CODE_VERSION = '2026-12-08c';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -2641,26 +2641,29 @@ function pullComps_(id, by) {
   const d = readDeals_(sh).filter((x) => x.id === String(id))[0];
   const g = withZip_(d.address, true);
   if (!g.lat) throw new Error('Couldn\'t find ' + (d.address || 'that address') + ' on the map. Check the house number and street.');
-  const found = rentcastSearch_(g);
+  let found = rentcastSearch_(g), wide = false;
+  // Out in the country a mile often has no recorded sales: look 3 miles out once (a second lookup).
+  if (!found.rows.length && found.used < CONFIG.RENTCAST_MONTHLY_LIMIT) { found = rentcastSearch_(g, 3); wide = true; }
   const rows = found.rows;
   const saved = saveComps_(rows, by);
   writeDeal_(sh, row, { address: g.address, lat: g.lat, lon: g.lon });
   return {
     found: rows.length, added: saved.added, duplicates: saved.duplicates, flips: rows.filter((r) => r.condition === 'Renovated').length,
-    used: found.used, limit: CONFIG.RENTCAST_MONTHLY_LIMIT,
+    used: found.used, limit: CONFIG.RENTCAST_MONTHLY_LIMIT, miles: wide ? 3 : 1,
   };
 }
 
 /** One RentCast lookup around a geocoded address {address, lat, lon}: recorded sales, flips marked. Counts toward the month. */
-function rentcastSearch_(g) {
+function rentcastSearch_(g, radius) {
   const key = prop_('RENTCAST_API_KEY');
   if (!key) throw new Error('Add your RentCast API key first: Apps Script, Project Settings, Script Properties, RENTCAST_API_KEY. Steps are in the README.');
   const used = rentcastUsed_();
   if (used >= CONFIG.RENTCAST_MONTHLY_LIMIT) throw new Error('All ' + CONFIG.RENTCAST_MONTHLY_LIMIT + ' RentCast lookups for this month are used. They reset on the 1st.');
   const days = Math.round(CONFIG.COMP_MONTHS * 30.5);
-  // A big search can take RentCast longer than Google waits, so start at 1 mile / 150 houses and fall back to half a mile.
+  // A big search can take RentCast longer than Google waits, so start at the radius (1 mile) / 150 houses and fall back to half of it.
   let res = null, lastErr = '';
-  for (const t of [{ r: 1, n: 150 }, { r: 0.5, n: 75 }]) {
+  const R = radius || 1;
+  for (const t of [{ r: R, n: 150 }, { r: R / 2, n: 75 }]) {
     const url = 'https://api.rentcast.io/v1/properties?latitude=' + g.lat + '&longitude=' + g.lon + '&radius=' + t.r +
       '&propertyType=' + encodeURIComponent('Single Family') + '&saleDateRange=' + days + '&limit=' + t.n;
     try {
