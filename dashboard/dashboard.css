@@ -695,6 +695,8 @@ p.how { margin: 8px 0 0; }
 .mk-top-r { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .mk-star { border: 0; background: none; font-size: 22px; line-height: 1; color: var(--muted); cursor: pointer; padding: 4px 6px; min-width: 36px; min-height: 36px; }
 .mk-star[aria-pressed=true] { color: #D4A542; }
+.deal.starred { border-color: #D4A542; box-shadow: 0 0 0 1px #D4A542; }
+.deal > summary .mk-star { min-width: 30px; min-height: 30px; padding: 0 6px 0 0; font-size: 20px; vertical-align: -2px; }
 .mk-less { justify-self: start; font-size: 13px; }
 .mk-list.compact { gap: 0; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
 .mk-list.compact > .mk { border-radius: 0; border-width: 0 0 1px; }
