@@ -137,4 +137,25 @@ const actualLines = (p) => { const o = p.insurance + p.utilities + p.expenses; r
   const proj = F.projectMonth(c[0], c[1], c[2]);
   actualLines(c[0]).forEach(function (v, i) { assert.ok(proj[i] >= v - 0.005, "case " + k + " line " + i + ": projected " + proj[i] + " < actual " + v); });
 });
+// strategy: one $100k loan at 6% (20 years) and one interest-only $50k owner loan at 8%, NOI 30k, no growth.
+const S0 = { year: 2027, income: 40000, opex: 10000, cash: 0, value: 300000, rentGrowth: 0, costGrowth: 0, appreciation: 0,
+  loans: [{ name: "Bank", balance: 100000, rate: 0.06, payment: F.pmt(100000, 0.06, 240) }, { name: "Owner", balance: 50000, rate: 0.08, payment: 0 }],
+  buy: { price: 100000, cashPct: 0.3, loanPct: 0.75, rent: 1200, opexPct: 0.35, rate: 0.07, years: 20, valuePct: 1 } };
+const ds = F.pmt(100000, 0.06, 240) * 12 + 4000;
+const coast = F.strategy(S0, { grow: "none" }, 2030);
+// Coasting pays out every year's free cash; the interest-only loan never shrinks.
+assert.ok(Math.abs(coast.years[0].freeCash - (30000 - ds)) < 1 && Math.abs(coast.years[0].paidOut - coast.years[0].freeCash) < 1);
+assert.ok(Math.abs(coast.at.debt - 50000 - coast.years[3].debt + 50000) < 1 && coast.years[3].debt > 50000);
+// Paying down clears both loans, so later free cash is the whole NOI; nothing is paid out while anything is owed.
+const pd = F.strategy(S0, { grow: "paydown", until: 2045 }, 2046);
+assert.ok(pd.years.every(function (y) { return y.debt > 0 ? y.paidOut === 0 : true; }));
+assert.ok(pd.at.debt === 0 && Math.abs(pd.at.freeCash - 30000) < 1);
+// The owner loan frees 0.67%/mo per dollar vs the bank loan's 0.72%, so the bank loan goes first.
+const pd1 = F.strategy(S0, { grow: "paydown", until: 2045 }, 2028);
+assert.ok(pd1.at.debt < 150000 && pd1.at.debt > 50000);
+// A draw comes out first, even while paying down.
+assert.ok(Math.abs(F.strategy(S0, { grow: "paydown", until: 2045, draw: 1000 }, 2027).years[0].paidOut - 1000) < 1e-6);
+// Buying: once cash covers 30% of the price, a home is bought and its loan added.
+const by = F.strategy(Object.assign({}, S0, { cash: 31000 }), { grow: "buy", until: 2030 }, 2028);
+assert.ok(by.years[0].homesBought >= 1 && by.years[1].income > S0.income);
 console.log("finance tests: all passed");

@@ -16,6 +16,12 @@
     MAX_COMPS_GAP: 0.15,    // a comps estimate further than this from the grown appraisal is flagged, not used
     MARKET_GROWTH: 0.03,    // a year, for growing an appraisal to today. Fort Wayne ran +2.6% (Zillow, Jun 2026) to
                             // +4.2% (Redfin, spring 2026) a year; the low end keeps borrowing decisions safe.
+    // Strategy (Growth tab): the plan runs to the year Sam turns 50.
+    TARGET_YEAR: 2040,
+    RENT_GROWTH: 0.03, COST_GROWTH: 0.035,
+    REPAIRS_EXTRA: 0.05,    // of rent, on top of booked repairs: older homes run 8–10% of rent over time
+    // A typical buy in our buy box: 25% down + closing, a 20-year bank loan at 7.25%.
+    BUY: { price: 130000, cashPct: 0.28, loanPct: 0.75, rent: 1450, opexPct: 0.35, rate: 0.0725, years: 20, valuePct: 1.1 },
   };
 
   function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
@@ -246,7 +252,63 @@
     return [inc, ln, tx, other, ins, ut, ex, out, inc - out].map(r);
   }
 
-  var api = { RULES: RULES, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
+  /**
+   * Year-by-year plan for the business: what free cash does each year and where that leaves the Fund in `toYear`.
+   * s: { year, income, opex (both a year, today), cash (above reserves), loans: [{ name, balance, rate, payment, months }],
+   *      rentGrowth, costGrowth, value (today, all homes), appreciation,
+   *      buy: { price, cashPct (down + closing + rehab, of price), loanPct, rent (a month), opexPct (of rent), rate, years, valuePct } }
+   *   A bought home's price, rent and costs grow with the rest from the year it's bought.
+   *   A loan with no payment is interest-only (the owner loans) until paid off by hand.
+   * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown", until (last year of reinvesting), buyUntil (hybrid),
+   *         draw (paid to the owners each year before reinvesting) }
+   *   While reinvesting, each year's free cash goes to the plan; after `until` it's all paid out to the owners.
+   *   Pay-down goes to the loan that frees the most monthly payment per dollar (payment ÷ balance), so cash flow rises
+   *   fastest; interest-only loans count their interest as the payment.
+   * Returns { years: [{ year, income, noi, debtService, freeCash, paidOut, debt, value, equity, homesBought }], at: (last row) }.
+   */
+  function strategy(s, plan, toYear) {
+    plan = plan || {};
+    var loans = (s.loans || []).map(function (l) { return { name: l.name, balance: l.balance, rate: l.rate, payment: l.payment || 0, io: !l.payment }; });
+    var income = s.income, opex = s.opex, value = s.value, cash = s.cash || 0, bought = 0, out = [];
+    var B = s.buy || {};
+    for (var y = s.year; y <= toYear; y++) {
+      var noi = income - opex, ds = 0;
+      for (var m = 0; m < 12; m++) loans.forEach(function (l) {
+        if (l.balance <= 0) return;
+        var int = l.balance * l.rate / 12, pay = l.io ? int : Math.min(l.payment, l.balance + int);
+        l.balance -= pay - int; ds += pay;
+        if (l.balance < 0.01) l.balance = 0;
+      });
+      var free = noi - ds, paid = 0, mode = y > (plan.until || 0) ? "none"
+        : plan.grow === "buy-then-paydown" ? (y <= (plan.buyUntil || 0) ? "buy" : "paydown") : plan.grow || "none";
+      cash += free;
+      // A set yearly draw for the owners comes out first, even while reinvesting.
+      if (mode !== "none" && plan.draw > 0 && cash > 0) { paid = Math.min(cash, plan.draw); cash -= paid; }
+      if (mode === "buy") {
+        var price = B.price * Math.pow(1 + s.appreciation, y - s.year), rent = B.rent * Math.pow(1 + s.rentGrowth, y - s.year);
+        var need = price * B.cashPct;
+        while (cash >= need) {
+          cash -= need; bought++;
+          var loan = price * B.loanPct;
+          loans.push({ name: "Bought " + y, balance: loan, rate: B.rate, payment: pmt(loan, B.rate, B.years * 12), io: false });
+          // Bought at year end: its first rent lands next year, after this year's growth step below.
+          income += rent * 12 / (1 + s.rentGrowth); opex += rent * 12 * B.opexPct / (1 + s.costGrowth); value += price * (B.valuePct || 1) / (1 + s.appreciation);
+        }
+      } else if (mode === "paydown") {
+        loans.filter(function (l) { return l.balance > 0; })
+          .sort(function (a, b) { return (b.io ? b.rate / 12 : b.payment / b.balance) - (a.io ? a.rate / 12 : a.payment / a.balance) || b.rate - a.rate; })
+          .forEach(function (l) { var x = Math.min(cash, l.balance); l.balance -= x; cash -= x; });
+        if (cash > 0) { paid += cash; cash = 0; } // nothing left to pay off
+      } else if (mode === "none" && cash > 0) { paid += cash; cash = 0; }
+      var debt = loans.reduce(function (a, l) { return a + l.balance; }, 0);
+      out.push({ year: y, income: income, noi: noi, debtService: ds, freeCash: free, paidOut: paid, debt: debt, value: value,
+        equity: value - debt + Math.max(0, cash), homesBought: bought, loansLeft: loans.filter(function (l) { return l.balance > 0; }).length });
+      income *= 1 + s.rentGrowth; opex *= 1 + s.costGrowth; value *= 1 + s.appreciation;
+    }
+    return { years: out, at: out[out.length - 1], paidTotal: out.reduce(function (a, r) { return a + r.paidOut; }, 0) };
+  }
+
+  var api = { RULES: RULES, strategy: strategy, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FundFinance = api;
 })(this);
