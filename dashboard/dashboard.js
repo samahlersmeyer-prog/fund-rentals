@@ -185,6 +185,24 @@
     if (b) showTab(b.getAttribute("data-tab"));
   });
 
+  // One line at the top of each tab saying what it's for, until that person taps Got it (remembered on this device).
+  var TAB_HINT = {
+    today: "Everything that needs someone this week. Red at the top first; if it's not yours, Sam has it.",
+    rentals: "Tenants and houses: who paid (Rent), every unit and lease (Homes), tenant texts, applicants and the calendar.",
+    deals: "Houses we might buy. Look at starred deals and anything marked Works or Close; the pill shows the most we should pay.",
+    money: "How the Fund is doing. Overview has the health numbers; the other views are the details behind them.",
+    growth: "The long-term plan and where we stand. Connections is Sam's check that the systems are running.",
+    taxes: "The year-end package for Derrick. Only needed in January and February.",
+  };
+  function hintOff(id) { try { return localStorage.getItem("fundHintOff_" + id) === "1"; } catch (e) { return false; } }
+  function tabHint(id) {
+    return TAB_HINT[id] && !hintOff(id) ? '<p class="tab-hint"><span>' + TAB_HINT[id] + '</span><button type="button" data-hint-off="' + id + '">Got it</button></p>' : "";
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-hint-off]"); if (!b) return;
+    try { localStorage.setItem("fundHintOff_" + b.getAttribute("data-hint-off"), "1"); } catch (err) { /* hint just comes back next time */ }
+    b.parentNode.remove();
+  });
   function render(d) {
     LAST = d;
     if (d.sheet && d.sheet.url) { var a = $("sheetLink"); a.href = d.sheet.url; a.hidden = false; }
@@ -380,7 +398,7 @@
     html += '<nav class="tabs" role="tablist"><div class="tabs-in">' + TABS.map(function (t) {
       return '<button type="button" role="tab" data-tab="' + t[0] + '" aria-selected="' + (t[0] === tab) + '">' + TAB_IC[t[0]] + "<span>" + t[1] + "</span>" + (t[2] ? ' <span class="badge">' + t[2] + "</span>" : "") + "</button>";
     }).join("") + '</div></nav><div class="wrap">';
-    var panel = function (id) { return '<div class="panel" role="tabpanel" data-panel="' + id + '"' + (id === tab ? "" : " hidden") + ">"; };
+    var panel = function (id) { return '<div class="panel" role="tabpanel" data-panel="' + id + '"' + (id === tab ? "" : " hidden") + ">" + tabHint(id); };
 
     // ----- Today: rent that's late, everything that needs someone, and the shared to-do list -----
     html += panel("today") + rentCard(d, true) + todayCard(d, TODAY) + "</div>";
