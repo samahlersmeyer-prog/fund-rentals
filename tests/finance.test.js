@@ -158,4 +158,14 @@ assert.ok(Math.abs(F.strategy(S0, { grow: "paydown", until: 2045, draw: 1000 }, 
 // Buying: once cash covers 30% of the price, a home is bought and its loan added.
 const by = F.strategy(Object.assign({}, S0, { cash: 31000 }), { grow: "buy", until: 2030 }, 2028);
 assert.ok(by.years[0].homesBought >= 1 && by.years[1].income > S0.income);
+// Payoff years and where extra goes: the bank loan (more payment freed per dollar) gets the first extra dollar.
+assert.strictEqual(pd.years[0].ev.extra[0].name, "Bank");
+const bank = pd.loans.filter(function (l) { return l.name === "Bank"; })[0], own = pd.loans.filter(function (l) { return l.name === "Owner"; })[0];
+assert.ok(bank.off && own.off && bank.off <= own.off && pd.years.filter(function (y) { return y.year === bank.off; })[0].ev.off.indexOf("Bank") >= 0);
+// Refinance: a 6% loan refinanced to 4% in 2028 lowers that year's loan payments; the interest-only loan is left alone.
+const rf = F.strategy(Object.assign({}, S0, { refi: { year: 2028, rate: 0.04, min: 0.05 } }), { grow: "none" }, 2028);
+assert.ok(rf.years[1].debtService < coast.years[1].debtService && rf.loans[1].rate === 0.08);
+// plans(): every plan scored; the "income" goal puts the most income in the target year first.
+const PL = F.plans(S0, 2040, "income", 0);
+assert.ok(PL.length > 20 && PL.every(function (p, i) { return i === 0 || p.score <= PL[i - 1].score; }) && PL[0].score === PL[0].atT.freeCash);
 console.log("finance tests: all passed");
