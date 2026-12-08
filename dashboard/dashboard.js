@@ -2549,7 +2549,7 @@
     var zr = M.zipRents || {}, zk = Object.keys(zr).sort();
     if (zk.length) h += '<p class="m" style="margin:4px 0 0">Zip rents (RentCast median, all homes): ' + esc(zk.map(function (z) { return z + " $" + zr[z].all.toLocaleString("en-US"); }).join(", ")) + ".</p>";
     var RL = M.rental;
-    if (RL) h += '<p class="m" style="margin:4px 0 0">Rental read: ' + Math.round(RL.DOWN * 100) + "% down at " + (RL.RATE * 100).toFixed(2).replace(/\.?0+$/, "") + "%, tax " + Math.round(RL.TAX_RATE * 100) + "% of price a year, insurance " + money(RL.INSURANCE) + "/mo, " + (RL.RESERVES * 100).toFixed(1).replace(/\.0$/, "") + "% of rent held for vacancy and repairs" + (RL.RESERVES_FROM ? " (your " + RL.RESERVES_FROM.from + " average from the P&Ls)" : "") + (RL.CAPEX ? " plus " + Math.round(RL.CAPEX * 100) + "% for replacements" : "") + "; needs " + money(RL.MIN_CASH_FLOW) + "/mo cash flow per door. Walk-away never goes above asking. Rents from " + (M.ownRents || 0) + " of your homes." +
+    if (RL) h += '<p class="m" style="margin:4px 0 0">Rental read: ' + Math.round(RL.DOWN * 100) + "% down at " + (RL.RATE * 100).toFixed(2).replace(/\.?0+$/, "") + "%, tax " + Math.round(RL.TAX_RATE * 100) + "% of price a year, insurance " + money(RL.INSURANCE) + "/mo" + (RL.INSURANCE_FROM ? " (your " + RL.INSURANCE_FROM + " average per home)" : "") + ", " + (RL.RESERVES * 100).toFixed(1).replace(/\.0$/, "") + "% of rent held for vacancy and repairs" + (RL.RESERVES_FROM ? " (your " + RL.RESERVES_FROM.from + " average from the P&Ls)" : "") + (RL.CAPEX ? " plus " + Math.round(RL.CAPEX * 100) + "% for replacements" : "") + "; needs " + money(RL.MIN_CASH_FLOW) + "/mo cash flow per door. Walk-away never goes above asking. Rents from " + (M.ownRents || 0) + " of your homes." +
       (M.flaggedComps ? " " + M.flaggedComps + " comps that look wrong are left out (see Comps)." : "") + "</p>";
     return h + "</section>";
   }
@@ -2739,7 +2739,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-08g"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-08h"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -4148,7 +4148,8 @@
     var t = e.target.closest && e.target.closest("button, select, input[type=checkbox], form");
     if (!t) return;
     if (t.id === "staleRetry") { load(); return; }
-    if (e.type === "click" && (t.tagName === "FORM" || t.closest(".tabs, [data-sub], [data-plmode], [data-fview], .me"))) return;
+    // View-only switches (tabs, sub-tabs, filters) still work while the fresh numbers load; anything that saves waits.
+    if (e.type === "click" && (t.tagName === "FORM" || t.closest(".tabs, [data-sub], [data-dsub], [data-msub], [data-plmode], [data-fview], [data-rentview], [data-who], [data-leads-all], [data-ib-all], [data-mkv-view], [data-econ-tab], [data-st-goal], .me"))) return;
     e.preventDefault(); e.stopPropagation();
     toast("One sec. Getting the latest numbers before any changes.");
   }

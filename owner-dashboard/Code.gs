@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08g';
+const CODE_VERSION = '2026-12-08h';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -96,7 +96,7 @@ const CONFIG = {
   RENTAL: {
     DOWN: 0.25, RATE: 0.07, YEARS: 20, // loan on the purchase price (all our loans are 20-year)
     TAX_RATE: 0.02,      // property tax per year as a share of price (Indiana caps rentals at 2% of assessed value)
-    INSURANCE: 100,      // per month, per building
+    INSURANCE: 100,      // per month, per building; fallback only: the read uses your own last full year from the P&Ls
     CAPEX: 0.05,         // share of rent set aside for replacements (roof, furnace, water heater): our P&Ls don't track those, so this is on top
     RESERVES: 0.30,      // fallback only: the read uses your own repairs + vacancy share of rent from the P&Ls (pnlHistory_)
     MIN_CASH_FLOW: 200,
@@ -750,12 +750,16 @@ function pnlYear_(blocks, year) {
   y.opexTotal = Object.keys(y.opex).reduce((a, k) => a + y.opex[k], 0);
   y.capexTotal = y.capex ? Object.keys(y.capex).reduce((a, k) => a + y.capex[k], 0) : null;
   y.repairs = y.opex['Repairs and upkeep'] || 0;
+  // Home-months owned this year (first rent month on), so homes bought mid-year don't water down per-home costs.
+  y.homeMonths = inc.props.filter((p) => !/general business/i.test(p.name)).reduce((a, p) => {
+    const first = p.months.slice(0, last + 1).findIndex((x) => x > 0); return a + (first < 0 ? 0 : last + 1 - first);
+  }, 0);
   return y;
 }
 
 /** Every year we have, plus the reserve the rental read should hold back: our own repairs and vacancy as a share of rent. */
 function pnlHistory_() {
-  const cache = CacheService.getScriptCache(), hit = cache.get('pnlHistory3');
+  const cache = CacheService.getScriptCache(), hit = cache.get('pnlHistory4');
   if (hit) return JSON.parse(hit);
   const years = CONFIG.PNL_PAST.concat([CONFIG.PNL_SHEET_ID]).map((id) => {
     try {
@@ -767,11 +771,14 @@ function pnlHistory_() {
   const sum = (k) => years.reduce((a, y) => a + y[k], 0), income = sum('income');
   const res = income ? { repairs: sum('repairs') / income, vacancy: sum('vacancyLoss') / (income + sum('vacancyLoss')) } : null;
   if (res) { res.total = Math.round((res.repairs + res.vacancy) * 200) / 200; res.from = years[0].year + (years.length > 1 ? '–' + years[years.length - 1].year : ''); }
+  // Insurance per home per month, from the latest full year that booked insurance on its own line (not escrowed).
+  const insY = years.filter((y) => y.months === 12 && y.homeMonths && (y.opex.Insurance || 0) > 0).pop();
+  if (res && insY) { res.insurance = Math.round(insY.opex.Insurance / insY.homeMonths); res.insuranceFrom = insY.year; }
   const out = { years: years, reserves: res };
-  try { cache.put('pnlHistory3', JSON.stringify(out), 6 * 3600); } catch (e) {}
+  try { cache.put('pnlHistory4', JSON.stringify(out), 6 * 3600); } catch (e) {}
   return out;
 }
-function getPnlHistory() { requireOwner_(); CacheService.getScriptCache().remove('pnlHistory3'); return pnlHistory_(); }
+function getPnlHistory() { requireOwner_(); CacheService.getScriptCache().remove('pnlHistory4'); return pnlHistory_(); }
 
 /** The saved list with our full read on each home. */
 function marketData_() {
@@ -779,7 +786,8 @@ function marketData_() {
   const tz = Session.getScriptTimeZone();
   // Reserves come from our own P&Ls (repairs + vacancy as a share of rent), not a rule of thumb.
   let hist = null; try { hist = pnlHistory_().reserves; } catch (e) {}
-  const rental = Object.assign({}, CONFIG.RENTAL, hist ? { RESERVES: hist.total, RESERVES_FROM: hist } : {});
+  const rental = Object.assign({}, CONFIG.RENTAL, hist ? { RESERVES: hist.total, RESERVES_FROM: hist } : {},
+    hist && hist.insurance ? { INSURANCE: hist.insurance, INSURANCE_FROM: hist.insuranceFrom } : {});
   const ctx = { comps: readComps_(), own: ownRents_(), zipRents: zipRents_(), rental: rental, today: Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), tenYearsAgo: Utilities.formatDate(new Date(Date.now() - 3652 * 864e5), tz, 'yyyy-MM-dd') };
   const rows = readMarket_(marketSheet_()).filter((r) => r[I.Status] === 'Active').map((r) => {
     const m = {
