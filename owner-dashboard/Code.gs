@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08d';
+const CODE_VERSION = '2026-12-08e';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -99,7 +99,8 @@ const CONFIG = {
     INSURANCE: 100,      // per month, per building
     CAPEX: 0.05,         // share of rent set aside for replacements (roof, furnace, water heater): our P&Ls don't track those, so this is on top
     RESERVES: 0.30,      // fallback only: the read uses your own repairs + vacancy share of rent from the P&Ls (pnlHistory_)
-    MIN_CASH_FLOW: 200,  // per month, per door: the rental max is the most you can pay and still clear this
+    MIN_CASH_FLOW: 200,
+    ZIP_RENT_DAYS: 90,   // how often each zip's RentCast rent level is looked up again (one lookup per zip)  // per month, per door: the rental max is the most you can pay and still clear this
     // Rehab to make it rentable, $ per sq ft, by what the listing says about condition.
     REHAB_PER_SQFT: { updated: 5, unknown: 15, rough: 45 },
     // Our homes whose rent includes utilities (the Fund pays them), so they'd overstate market rent.
@@ -455,6 +456,8 @@ function scanMarket_() {
   } finally { lock.releaseLock(); }
   // shortcut: one page of 500; if RentCast ever returns a full page, some homes were cut off and this needs a second call with offset=500
   PropertiesService.getScriptProperties().setProperty('MARKET_SCAN', JSON.stringify({ at: new Date().toISOString(), returned: list.length, fit: fit.length }));
+  // Zip rent levels for the rental read: our buy box plus the zips our own homes are in (cached; only stale zips cost a lookup).
+  try { refreshZipRents_(box.ZIPS.concat(ownRents_().map((u) => u.zip)).filter((z, i, a) => a.indexOf(z) === i)); } catch (e) {}
   return { returned: list.length, fit: fit.length };
 }
 
@@ -490,25 +493,36 @@ const ROUGH_RE_ = /as[- ]is|handyman|tear (it )?down|needs (some )?work|fixer|\b
 const UPDATED_RE_ = /updated|renovated|remodel|move[- ]in ready|new roof|newer roof|new (furnace|hvac|windows|kitchen|flooring)|newer (furnace|hvac|windows)/i;
 const MOTIVE_RE_ = /as[- ]is|investor|handyman|land contract|motivated|bring (all )?offers|cash only|cash or conventional|tear (it )?down|needs (some )?work|estate|price reduced/gi;
 
-/** Rent we'd expect, from our own homes: same zip and bedrooms, else same bedrooms anywhere, else our rent per bedroom. Pure. */
-function marketRent_(own, zip, beds, multi) {
+/** Rent we'd expect, from our own homes: same zip and bedrooms, else same bedrooms anywhere, else our rent per bedroom.
+ *  A rent borrowed from homes in other zips is scaled by how this zip's asking rents compare to theirs (zipRents: RentCast medians). Pure. */
+function marketRent_(own, zip, beds, multi, zipRents) {
   const med = (xs) => { const a = xs.slice().sort((p, q) => p - q); return a.length ? a[Math.floor((a.length - 1) / 2)] : null; };
+  // How this zip rents next to the zips our sample homes sit in: by bedrooms when RentCast has it for every zip involved, else all homes.
+  const scale = (est, b, from) => {
+    const zr = zipRents || {}, zs = from.map((u) => u.zip);
+    if (!zr[zip] || zs.some((z) => !zr[z])) return est;
+    const byBeds = [zip].concat(zs).every((z) => zr[z].beds && zr[z].beds[b]);
+    const lvl = (z) => (byBeds ? zr[z].beds[b] : zr[z].all);
+    const f = Math.max(0.6, Math.min(1.4, lvl(zip) / med(zs.map(lvl))));
+    if (Math.abs(f - 1) < 0.03) return est;
+    return { rent: Math.round(est.rent * f / 25) * 25, basis: est.basis + ' × ' + f.toFixed(2) + ' for ' + zip + ' rents' };
+  };
   const one = (b) => {
     b = Math.max(1, Math.min(6, Math.round(b || 3)));
-    const sameZip = own.filter((u) => u.zip === zip && u.beds === b).map((u) => u.rent);
-    if (sameZip.length >= 2) return { rent: med(sameZip), basis: sameZip.length + ' of our ' + b + ' bd in ' + zip };
-    const sameBeds = own.filter((u) => u.beds === b).map((u) => u.rent);
-    if (sameBeds.length) return { rent: med(sameBeds), basis: sameBeds.length + ' of our ' + b + ' bd homes' };
+    const sameZip = own.filter((u) => u.zip === zip && u.beds === b);
+    if (sameZip.length >= 2) return { rent: med(sameZip.map((u) => u.rent)), basis: sameZip.length + ' of our ' + b + ' bd in ' + zip };
+    const sameBeds = own.filter((u) => u.beds === b);
+    if (sameBeds.length) return scale({ rent: med(sameBeds.map((u) => u.rent)), basis: sameBeds.length + ' of our ' + b + ' bd homes' }, b, sameBeds);
     // Bigger than anything we own: our largest size plus $150 a bedroom, not rent per bedroom (1-bed apartments would inflate it).
     const lower = own.filter((u) => u.beds > 0 && u.beds < b).map((u) => u.beds);
     if (lower.length) {
-      const nb = Math.max.apply(null, lower), xs = own.filter((u) => u.beds === nb).map((u) => u.rent);
-      return { rent: med(xs) + 150 * (b - nb), basis: 'our ' + nb + ' bd homes + $150 a bedroom' };
+      const nb = Math.max.apply(null, lower), xs = own.filter((u) => u.beds === nb);
+      return scale({ rent: med(xs.map((u) => u.rent)) + 150 * (b - nb), basis: 'our ' + nb + ' bd homes + $150 a bedroom' }, b, xs);
     }
     const higher = own.filter((u) => u.beds > b).map((u) => u.beds);
     if (!higher.length) return null;
-    const nb = Math.min.apply(null, higher), xs = own.filter((u) => u.beds === nb).map((u) => u.rent);
-    return { rent: Math.max(0, med(xs) - 150 * (nb - b)), basis: 'our ' + nb + ' bd homes − $150 a bedroom' };
+    const nb = Math.min.apply(null, higher), xs = own.filter((u) => u.beds === nb);
+    return scale({ rent: Math.max(0, med(xs.map((u) => u.rent)) - 150 * (nb - b)), basis: 'our ' + nb + ' bd homes − $150 a bedroom' }, b, xs);
   };
   if (!own.length) return null;
   if (!multi) return one(beds);
@@ -516,6 +530,32 @@ function marketRent_(own, zip, beds, multi) {
   const u = one(Math.max(1, Math.floor((beds || 4) / 2)));
   return u ? { rent: u.rent * 2, basis: 'assumes 2 units; ' + u.basis, units: 2 } : null;
 }
+
+/** RentCast's median asking rent per zip (all homes, and by bedrooms where it has 3+ listings), saved in the ZIP_RENTS
+ *  script property. A zip is looked up again after RENTAL.ZIP_RENT_DAYS; one lookup per zip, and 10 are always left for comps. */
+function refreshZipRents_(zips) {
+  const key = prop_('RENTCAST_API_KEY');
+  if (!key) return;
+  const props = PropertiesService.getScriptProperties(), saved = zipRents_();
+  const fresh = Date.now() - CONFIG.RENTAL.ZIP_RENT_DAYS * 864e5;
+  zips.forEach((z) => {
+    if (!/^\d{5}$/.test(z) || (saved[z] && new Date(saved[z].at).getTime() > fresh)) return;
+    const used = rentcastUsed_();
+    if (used >= CONFIG.RENTCAST_MONTHLY_LIMIT - 10) return;
+    try {
+      const res = UrlFetchApp.fetch('https://api.rentcast.io/v1/markets?dataType=Rental&historyRange=1&zipCode=' + z,
+        { headers: { 'X-Api-Key': key, Accept: 'application/json' }, muteHttpExceptions: true });
+      props.setProperty('RENTCAST_USED_' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMM'), String(used + 1));
+      if (res.getResponseCode() !== 200) return;
+      const d = JSON.parse(res.getContentText() || '{}').rentalData || {};
+      const beds = {};
+      (d.dataByBedrooms || []).forEach((b) => { if (b.medianRent > 0 && !(b.totalListings < 3)) beds[b.bedrooms] = Math.round(b.medianRent); });
+      if (d.medianRent > 0) saved[z] = { all: Math.round(d.medianRent), beds: beds, listings: d.totalListings || null, at: ymd_(new Date()) };
+    } catch (e) {}
+  });
+  props.setProperty('ZIP_RENTS', JSON.stringify(saved));
+}
+function zipRents_() { try { return JSON.parse(prop_('ZIP_RENTS') || '{}'); } catch (e) { return {}; } }
 
 /** Everything we decide on for one listed home: motivation, a flip read, a rental read, offer, walk-away and a verdict. Pure. */
 function marketRead_(m, ctx) {
@@ -558,7 +598,7 @@ function marketRead_(m, ctx) {
 
   // Rental read
   let rental = null;
-  const est = marketRent_(ctx.own, m.zip, m.beds, multi);
+  const est = marketRent_(ctx.own, m.zip, m.beds, multi, ctx.zipRents);
   if (est && est.rent) {
     const r = R.RATE / 12, n = R.YEARS * 12, pay = r / (1 - Math.pow(1 + r, -n));
     const perDollar = R.TAX_RATE / 12 + (1 - R.DOWN) * pay;
@@ -740,7 +780,7 @@ function marketData_() {
   // Reserves come from our own P&Ls (repairs + vacancy as a share of rent), not a rule of thumb.
   let hist = null; try { hist = pnlHistory_().reserves; } catch (e) {}
   const rental = Object.assign({}, CONFIG.RENTAL, hist ? { RESERVES: hist.total, RESERVES_FROM: hist } : {});
-  const ctx = { comps: readComps_(), own: ownRents_(), rental: rental, today: Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), tenYearsAgo: Utilities.formatDate(new Date(Date.now() - 3652 * 864e5), tz, 'yyyy-MM-dd') };
+  const ctx = { comps: readComps_(), own: ownRents_(), zipRents: zipRents_(), rental: rental, today: Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), tenYearsAgo: Utilities.formatDate(new Date(Date.now() - 3652 * 864e5), tz, 'yyyy-MM-dd') };
   const rows = readMarket_(marketSheet_()).filter((r) => r[I.Status] === 'Active').map((r) => {
     const m = {
       id: String(r[I['Listing ID']]), address: String(r[I.Address]), zip: String(r[I.Zip]), type: String(r[I.Type]) || 'Single Family', price: num_(r[I.Price]), firstPrice: num_(r[I['First price']]),
