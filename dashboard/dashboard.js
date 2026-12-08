@@ -2880,7 +2880,7 @@
     var R = F.returns(d.properties || {}, hold, months, insYtd, new Date(), rentBy);
     var bs = d.balances || [], b = bs[bs.length - 1];
     var bsheet = d.balanceSheet || { rows: [] };
-    return { vals: vals, R: R, order: F.payoffOrder(R.homes, bsheet.rows), BS: F.balanceSheet(bsheet, R.homes, b ? b.amount : null), bsUrl: bsheet.url || "#", bsErr: bsheet.error, res: F.reserves(b ? b.amount : null, monthly, doors), months: months, monthly: monthly, doors: doors,
+    return { vals: vals, R: R, order: F.payoffOrder(R.homes, bsheet.rows), BS: F.balanceSheet(bsheet, R.homes, b ? b.amount : null), bsUrl: bsheet.url || "#", bsErr: bsheet.error, bsRows: bsheet.rows, res: F.reserves(b ? b.amount : null, monthly, doors), months: months, monthly: monthly, doors: doors,
       url: hold.url || (d.sheet && d.sheet.url) || "#", err: hold.error, cashAge: b ? Math.round((new Date() - parseDate(b.asOf)) / 864e5) : null };
   }
 
@@ -2900,8 +2900,10 @@
       kpi("Borrowable equity", money(pull), "cash-out up to 75% of the lower value per home (comps or grown appraisal)") +
       "</section></section>";
 
+    h += strategyCard(FIN);
+
     h += '<section class="card grow"><h2>Growth plan</h2><p class="sub">In order. Each step is something we can act on this quarter.</p><ol class="plan">' +
-      "<li><b>Get the numbers current.</b> Update loan balances on Owner Properties (they're from Sept 2025) and add each loan's rate and our cash in. Values update themselves each quarter from sold comps; put a new appraisal on Owner Properties whenever a lender orders one.</li>" +
+      "<li><b>Keep the numbers current.</b> Update loan balances and rates on Owner Properties from Bippus each quarter, and add our cash in per home. Values update themselves each quarter from sold comps; put a new appraisal on Owner Properties whenever a lender orders one.</li>" +
       (function () {
         var hot = FIN.order.filter(function (o) { return o.rate >= 0.15; });
         if (!hot.length) return "";
@@ -2911,7 +2913,7 @@
       })() +
       "<li><b>Hold the reserve first.</b> Keep " + money(rs.target) + " in the bank. Right now " + (rs.free >= 0 ? money(rs.free) + " is free above it." : "we're " + money(-rs.free) + " short; refill before buying.") + "</li>" +
       "<li><b>Raise rent at renewal.</b> " + m2m.length + " unit" + (m2m.length === 1 ? " is" : "s are") + " month-to-month (" + esc(m2m.map(function (u) { return u.name; }).join(", ")) + "). Offer 12-month leases at market rent; check market rent with the On market rental read before each renewal.</li>" +
-      "<li><b>Buy 1–2 rentals a year from the On market list.</b> Same buy box (our zips, $40k–$250k, sat 60+ days). Only buy when the rental read clears $200/door/month after reserves <i>and</i> beats " + (top && top.rate != null ? "the " + pct1(top.rate) + " we'd save paying down " + esc(top.name) : "our highest loan rate") + ". Free cash today covers a house around " + money(Math.round(buyRental / 5000) * 5000) + ".</li>" +
+      "<li><b>Buy only a standout from the On market list</b> (see Strategy to 50: pay-down wins otherwise). Same buy box (our zips, $40k–$250k, sat 60+ days). Only buy when the rental read clears $200/door/month after reserves <i>and</i> beats " + (top && top.rate != null ? "the " + pct1(top.rate) + " we'd save paying down " + esc(top.name) : "our highest loan rate") + ". Free cash today covers a house around " + money(Math.round(buyRental / 5000) * 5000) + ".</li>" +
       "<li><b>Keep flips at 1–2 a year, funded from cash, and send the profit to down payments.</b> A flip that clears $30k funds most of a rental's down payment without new debt.</li>" +
       "<li><b>Spare cash with no deal in sight goes to " + (top ? esc(top.name) : "the highest-rate loan") + ".</b> It's a guaranteed return; a cash-out refi only makes sense when the new deal's cash-on-cash beats the new loan's rate.</li>" +
       "<li><b>Third-party management under Joe's brokerage.</b> Start with 3–5 doors from owners who've already asked. Typical Fort Wayne terms run 8–10% of collected rent plus a leasing fee; 10 doors at $1,200 is roughly $1,000–1,200 a month. Before the first client: the operating agreement with Joe's brokerage, a separate trust account for their rent and deposits, a written management agreement, liability/E&amp;O coverage, and separate books (a client tab, never mixed with the Fund's P&amp;L). Then bring back the parked owners page.</li>" +
@@ -2939,6 +2941,61 @@
       return '<li><span class="dot ' + (it[0] ? "pos" : "mid") + '"></span><span><b>' + it[1] + "</b>" + (it[3] ? ' <span class="pill plain">in the portal</span>' : "") + '<br><span class="m">' + it[2] + "</span></span></li>";
     }).join("") + "</ul></section>";
     return h + healthCard();
+  }
+
+  // Strategy to 50: the same homes, loans and cash run forward under each plan (FundFinance.strategy).
+  function strategyCard(FIN) {
+    var Rl = F.RULES, t = FIN.R.total, now = new Date();
+    var loans = FIN.R.homes.filter(function (x) { return x.balance > 0 && x.rate != null; })
+      .map(function (x) { return { name: x.name, balance: x.balance, rate: x.rate, payment: x.payment }; })
+      .concat(((FIN.bsRows || [])).filter(function (r) { return r.kind === "debt" && r.amount > 0 && r.rate != null; })
+        .map(function (r) { return { name: r.item, balance: r.amount, rate: r.rate, payment: 0 }; }));
+    if (!t.income || !loans.length) return "";
+    var s = { year: now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0), income: t.income, opex: t.income - t.noi + t.income * Rl.REPAIRS_EXTRA,
+      cash: Math.max(0, FIN.res.free || 0), loans: loans, value: t.value, rentGrowth: Rl.RENT_GROWTH, costGrowth: Rl.COST_GROWTH,
+      appreciation: Rl.MARKET_GROWTH, buy: Rl.BUY };
+    var T = Rl.TARGET_YEAR, mid = T - 4;
+    var plans = [
+      ["Coast: upkeep and the normal payments, pay out the rest", { grow: "none" }],
+      ["Pay down until " + (T - 7) + ", then pay out", { grow: "paydown", until: T - 7 }],
+      ["Pay down until " + mid + ", then pay out", { grow: "paydown", until: mid }],
+      ["Pay down everything until 50", { grow: "paydown", until: T }],
+      ["Buy with everything until " + (s.year + 4) + ", then pay down", { grow: "buy-then-paydown", until: T, buyUntil: s.year + 4 }],
+      ["Buy with everything until 50", { grow: "buy", until: T }],
+    ].map(function (p) {
+      var r = F.strategy(s, p[1], T + 10), at = function (y) { return r.years.filter(function (x) { return x.year === y; })[0]; };
+      var by = function (y) { return r.years.reduce(function (a, x) { return a + (x.year <= y ? x.paidOut : 0); }, 0); };
+      var free = r.years.filter(function (x) { return x.debt < 1; })[0];
+      return { name: p[0], r: r, y1: r.years[0], at: at(T), out: by(T), out60: by(T + 10), debtFree: free && free.year };
+    });
+    var best = plans.reduce(function (a, p) { return p.at.freeCash > a.at.freeCash ? p : a; });
+    var coast = plans[0], pay = plans[3];
+    var br = Math.round(Rl.BUY.rate * 10000) / 100 + "%";
+    var real = function (n) { return n / Math.pow(1 + 0.03, T - s.year); };
+    var h = '<section class="card grow" id="strategyCard"><h2>Strategy to 50</h2><p class="sub">Every plan starts from today\'s homes, loans, rent and free cash, and runs to ' + T +
+      ", the year Sam turns 50. Owner loans count as debt. Dollars are future dollars; " + money(Math.round(real(100000) / 1000) * 1000) + " in " + T + " buys what $100,000 does today.</p>";
+    h += '<section class="kpis k3">' +
+      kpi("Free cash next year", money(coast.y1.freeCash), "after loan payments and a repairs set-aside") +
+      kpi("Coasting, at 50", money(coast.at.freeCash), "a year, still owing " + money(coast.at.debt)) +
+      kpi("Paying it all down, at 50", '<span class="pos">' + money(pay.at.freeCash) + "</span>", pay.debtFree ? "a year, debt-free in " + pay.debtFree : "a year, owing " + money(pay.at.debt)) +
+      "</section>";
+    h += '<div class="tbl-wrap"><table class="fin-t"><thead><tr><th>Plan</th><th>A year at 50</th><th>Paid out before 50</th><th>Owed at 50</th><th>Equity at 50</th><th>Paid out by 60</th></tr></thead><tbody>' +
+      plans.map(function (p) {
+        return "<tr" + (p === best ? ' class="pl"' : "") + "><td>" + esc(p.name) + (p.at.homesBought ? '<br><span class="m">' + p.at.homesBought + " homes bought</span>" : "") + "</td><td>" + money(p.at.freeCash) + "</td><td>" + money(p.out) +
+          "</td><td>" + money(p.at.debt) + "</td><td>" + money(p.at.equity) + "</td><td>" + money(p.out60) + "</td></tr>";
+      }).join("") + "</tbody></table></div>";
+    var path = pay.r.years.filter(function (x, i) { return i % 2 === 0 || x.year === T; }).filter(function (x) { return x.year <= T; });
+    h += '<p class="m"><b>Paying it all down, year by year</b> (free cash / still owed): ' + path.map(function (x) { return x.year + " " + short(x.freeCash) + " / " + short(x.debt); }).join(", ") +
+      ". Extra goes to the loan that frees the most monthly payment per dollar, so each payoff raises cash flow right away.</p>";
+    h += '<ol class="plan">' +
+      "<li><b>Debt is the lever, not more houses.</b> Loan payments take " + pct1((coast.y1.debtService) / coast.y1.noi) + " of NOI today. A new rental at " + br + " adds only a little cash flow. A few early buys and then pay-down lands near the same income at 50 with more equity, but falls behind if rents and values grow slower than planned; buying with everything gives the most equity and the least income at 50.</li>" +
+      "<li><b>Send every spare dollar to pay-down, and hold off on draws.</b> Even a $15k yearly draw starves the snowball in the early years, when free cash is thin.</li>" +
+      "<li><b>Buy only a standout.</b> A deal that clears 10%+ cash-on-cash after reserves (deep wholesaler discount) beats paying down " + br + " debt. Otherwise pass.</li>" +
+      "<li><b>Refinance the 7%+ loans if rates reach about 6.25%.</b> It frees cash now and speeds the snowball. Don't sell the thin homes: rent growth turns them positive, and selling cuts income at 50.</li>" +
+      "<li><b>Raise rent at every renewal.</b> The plan assumes " + pct1(Rl.RENT_GROWTH) + " a year; most rents already sit at or above market, so steady bumps matter more than a one-time push.</li></ol>";
+    h += '<p class="m">What has to be true: rents +' + pct1(Rl.RENT_GROWTH) + ", costs +" + pct1(Rl.COST_GROWTH) + ", values +" + pct1(Rl.MARKET_GROWTH) + " a year; repairs " + pct1(Rl.REPAIRS_EXTRA) +
+      " of rent above what's booked; no income tax or management fees counted. Change the assumptions under RULES in dashboard/finance.js. Not financial advice.</p></section>";
+    return h;
   }
 
   var HEALTH = { data: null, loading: false, err: "" };
