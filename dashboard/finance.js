@@ -268,11 +268,15 @@
    */
   function strategy(s, plan, toYear) {
     plan = plan || {};
-    var loans = (s.loans || []).map(function (l) { return { name: l.name, balance: l.balance, rate: l.rate, payment: l.payment || 0, io: !l.payment }; });
+    var loans = (s.loans || []).map(function (l) { return { name: l.name, start: l.balance, balance: l.balance, rate: l.rate, payment: l.payment || 0, io: !l.payment, off: null }; });
     var income = s.income, opex = s.opex, value = s.value, cash = s.cash || 0, bought = 0, out = [];
-    var B = s.buy || {};
+    var B = s.buy || {}, F = s.refi;
     for (var y = s.year; y <= toYear; y++) {
-      var noi = income - opex, ds = 0;
+      // Refinance: every amortizing loan at or above `min` moves to the new rate over a fresh term.
+      if (F && F.year === y) loans.forEach(function (l) {
+        if (!l.io && l.balance > 0 && l.rate >= F.min) { l.rate = F.rate; l.payment = pmt(l.balance, F.rate, (F.years || 20) * 12); l.refi = true; }
+      });
+      var noi = income - opex, ds = 0, ev = { extra: [], buys: 0, off: [] };
       for (var m = 0; m < 12; m++) loans.forEach(function (l) {
         if (l.balance <= 0) return;
         var int = l.balance * l.rate / 12, pay = l.io ? int : Math.min(l.payment, l.balance + int);
@@ -287,28 +291,52 @@
       if (mode === "buy") {
         var price = B.price * Math.pow(1 + s.appreciation, y - s.year), rent = B.rent * Math.pow(1 + s.rentGrowth, y - s.year);
         var need = price * B.cashPct;
-        while (cash >= need) {
-          cash -= need; bought++;
+        while (need > 0 && cash >= need) {
+          cash -= need; bought++; ev.buys++;
           var loan = price * B.loanPct;
-          loans.push({ name: "Bought " + y, balance: loan, rate: B.rate, payment: pmt(loan, B.rate, B.years * 12), io: false });
+          loans.push({ name: "Home bought " + y, start: loan, balance: loan, rate: B.rate, payment: pmt(loan, B.rate, B.years * 12), io: false, off: null, bought: y });
           // Bought at year end: its first rent lands next year, after this year's growth step below.
           income += rent * 12 / (1 + s.rentGrowth); opex += rent * 12 * B.opexPct / (1 + s.costGrowth); value += price * (B.valuePct || 1) / (1 + s.appreciation);
         }
       } else if (mode === "paydown") {
         loans.filter(function (l) { return l.balance > 0; })
-          .sort(function (a, b) { return (b.io ? b.rate / 12 : b.payment / b.balance) - (a.io ? a.rate / 12 : a.payment / a.balance) || b.rate - a.rate; })
-          .forEach(function (l) { var x = Math.min(cash, l.balance); l.balance -= x; cash -= x; });
+          .sort(function (a, b) { return payPower(b) - payPower(a) || b.rate - a.rate; })
+          .forEach(function (l) { var x = Math.min(cash, l.balance); if (x > 0) ev.extra.push({ name: l.name, amount: x }); l.balance -= x; cash -= x; });
         if (cash > 0) { paid += cash; cash = 0; } // nothing left to pay off
       } else if (mode === "none" && cash > 0) { paid += cash; cash = 0; }
+      loans.forEach(function (l) { if (l.balance <= 0 && l.off == null) { l.off = y; ev.off.push(l.name); } });
       var debt = loans.reduce(function (a, l) { return a + l.balance; }, 0);
-      out.push({ year: y, income: income, noi: noi, debtService: ds, freeCash: free, paidOut: paid, debt: debt, value: value,
-        equity: value - debt + Math.max(0, cash), homesBought: bought, loansLeft: loans.filter(function (l) { return l.balance > 0; }).length });
+      out.push({ year: y, mode: mode, income: income, noi: noi, debtService: ds, freeCash: free, paidOut: paid, debt: debt, value: value, held: cash,
+        equity: value - debt + Math.max(0, cash), homesBought: bought, loansLeft: loans.filter(function (l) { return l.balance > 0; }).length, ev: ev });
       income *= 1 + s.rentGrowth; opex *= 1 + s.costGrowth; value *= 1 + s.appreciation;
     }
-    return { years: out, at: out[out.length - 1], paidTotal: out.reduce(function (a, r) { return a + r.paidOut; }, 0) };
+    return { years: out, at: out[out.length - 1], loans: loans, paidTotal: out.reduce(function (a, r) { return a + r.paidOut; }, 0) };
+  }
+  // Monthly payment freed per dollar paid off; an interest-only loan frees its interest.
+  function payPower(l) { return l.io ? l.rate / 12 : l.payment / l.balance; }
+
+  /**
+   * Every plan worth comparing, scored to the year `T` (Sam at 50) and ten years on. `draw` applies to all of them.
+   * goal: "income" (most a year at T), "cash" (most paid out by T + 10) or "equity" (most equity at T).
+   * Returns the plans best first: { plan, r, atT, outT, out10, debtFree, score }.
+   */
+  function plans(s, T, goal, draw) {
+    var list = [{ grow: "none" }], y0 = s.year;
+    for (var y = y0; y <= T; y++) list.push({ grow: "paydown", until: y });
+    for (var b = y0; b < T; b++) list.push({ grow: "buy-then-paydown", until: T, buyUntil: b });
+    for (var u = y0 + 2; u <= T; u++) list.push({ grow: "buy", until: u });
+    return list.map(function (p) {
+      p.draw = draw || 0;
+      var r = strategy(s, p, T + 10), at = function (yr) { return r.years.filter(function (x) { return x.year === yr; })[0]; };
+      var by = function (yr) { return r.years.reduce(function (a, x) { return a + (x.year <= yr ? x.paidOut : 0); }, 0); };
+      var free = r.years.filter(function (x) { return x.debt < 1; })[0];
+      var o = { plan: p, r: r, atT: at(T), outT: by(T), out10: by(T + 10), debtFree: free ? free.year : null };
+      o.score = goal === "cash" ? o.out10 : goal === "equity" ? o.atT.equity : o.atT.freeCash;
+      return o;
+    }).sort(function (a, b) { return b.score - a.score; });
   }
 
-  var api = { RULES: RULES, strategy: strategy, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
+  var api = { RULES: RULES, strategy: strategy, plans: plans, payPower: payPower, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FundFinance = api;
 })(this);

@@ -2943,60 +2943,202 @@
     return h + healthCard();
   }
 
-  // Strategy to 50: the same homes, loans and cash run forward under each plan (FundFinance.strategy).
-  function strategyCard(FIN) {
-    var Rl = F.RULES, t = FIN.R.total, now = new Date();
+  // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
+  // assumptions on sliders. The controls render once; moving one redraws only the results (#stratOut) and the house map.
+  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 130000, buyRent: 1450, refi: false, refiRate: 6.25 };
+  var STRAT = Object.assign({ goal: "income", refiYear: 0, pick: "", hsort: "score" }, STRAT0), STRAT_FIN = null;
+  try { Object.assign(STRAT, JSON.parse(localStorage.getItem("stratView")) || {}); } catch (e) {}
+  var STRAT_IN = [
+    ["rent", "Rent growth", 0, 6, 0.25, "%/yr"], ["value", "Home values", 0, 6, 0.25, "%/yr"], ["cost", "Cost growth", 1, 7, 0.25, "%/yr"],
+    ["repairs", "Extra repairs set-aside", 0, 12, 0.5, "% of rent"], ["draw", "We take out each year", 0, 60000, 2500, "$"],
+    ["buyRate", "Loan rate on a new buy", 4, 9.5, 0.125, "%"], ["buyPrice", "New buy: all-in price", 60000, 250000, 5000, "$"], ["buyRent", "New buy: rent", 800, 2500, 25, "$/mo"],
+  ];
+  function stratSave() { try { localStorage.setItem("stratView", JSON.stringify(STRAT)); } catch (e) {} }
+  function stratInput(FIN) {
+    var Rl = F.RULES, t = FIN.R.total, now = new Date(), y0 = now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0);
     var loans = FIN.R.homes.filter(function (x) { return x.balance > 0 && x.rate != null; })
-      .map(function (x) { return { name: x.name, balance: x.balance, rate: x.rate, payment: x.payment }; })
-      .concat(((FIN.bsRows || [])).filter(function (r) { return r.kind === "debt" && r.amount > 0 && r.rate != null; })
+      .map(function (x) { return { name: x.name, balance: x.balance, rate: x.rate, payment: x.payment, months: x.monthsLeft }; })
+      .concat((FIN.bsRows || []).filter(function (r) { return r.kind === "debt" && r.amount > 0 && r.rate != null; })
         .map(function (r) { return { name: r.item, balance: r.amount, rate: r.rate, payment: 0 }; }));
-    if (!t.income || !loans.length) return "";
-    var s = { year: now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0), income: t.income, opex: t.income - t.noi + t.income * Rl.REPAIRS_EXTRA,
-      cash: Math.max(0, FIN.res.free || 0), loans: loans, value: t.value, rentGrowth: Rl.RENT_GROWTH, costGrowth: Rl.COST_GROWTH,
-      appreciation: Rl.MARKET_GROWTH, buy: Rl.BUY };
-    var T = Rl.TARGET_YEAR, mid = T - 4;
-    var plans = [
-      ["Coast: upkeep and the normal payments, pay out the rest", { grow: "none" }],
-      ["Pay down until " + (T - 7) + ", then pay out", { grow: "paydown", until: T - 7 }],
-      ["Pay down until " + mid + ", then pay out", { grow: "paydown", until: mid }],
-      ["Pay down everything until 50", { grow: "paydown", until: T }],
-      ["Buy with everything until " + (s.year + 4) + ", then pay down", { grow: "buy-then-paydown", until: T, buyUntil: s.year + 4 }],
-      ["Buy with everything until 50", { grow: "buy", until: T }],
-    ].map(function (p) {
-      var r = F.strategy(s, p[1], T + 10), at = function (y) { return r.years.filter(function (x) { return x.year === y; })[0]; };
-      var by = function (y) { return r.years.reduce(function (a, x) { return a + (x.year <= y ? x.paidOut : 0); }, 0); };
-      var free = r.years.filter(function (x) { return x.debt < 1; })[0];
-      return { name: p[0], r: r, y1: r.years[0], at: at(T), out: by(T), out60: by(T + 10), debtFree: free && free.year };
+    if (!t.income || !loans.length) return null;
+    var st = STRAT;
+    return { year: y0, income: t.income, opex: t.income - t.noi + t.income * st.repairs / 100, cash: Math.max(0, FIN.res.free || 0), loans: loans, value: t.value,
+      rentGrowth: st.rent / 100, costGrowth: st.cost / 100, appreciation: st.value / 100,
+      buy: Object.assign({}, Rl.BUY, { rate: st.buyRate / 100, price: st.buyPrice, rent: st.buyRent }),
+      refi: st.refi ? { year: st.refiYear || y0 + 1, rate: st.refiRate / 100, min: st.refiRate / 100 + 0.005 } : null };
+  }
+  function planId(p) { return [p.grow, p.until || "", p.buyUntil || ""].join(":"); }
+  function planSay(o, T) {
+    var p = o.plan, n = o.atT.homesBought, homes = n + " home" + (n === 1 ? "" : "s");
+    var d = p.draw > 0 ? "Take " + money(p.draw) + " a year out, and " : "";
+    var say = p.grow === "none" ? "Make the normal loan payments and pay out what's left each year"
+      : p.grow === "paydown" ? (d ? d + "put every other" : "Put every") + " spare dollar on the loans " + (p.until >= T ? "until 50" : "through " + p.until + ", then pay it out")
+      : p.grow === "buy-then-paydown" ? (d ? d + "buy" : "Buy") + " homes with spare cash through " + p.buyUntil + " (" + homes + "), then put every spare dollar on the loans"
+      : (d ? d + "buy" : "Buy") + " homes with spare cash through " + p.until + " (" + homes + ")" + (p.until >= T ? "" : ", then pay it out");
+    return d ? say.charAt(0).toUpperCase() + say.slice(1) : say;
+  }
+  function strategyCard(FIN) {
+    STRAT_FIN = FIN;
+    var s = stratInput(FIN);
+    if (!s) return "";
+    if (!STRAT.refiYear) STRAT.refiYear = s.year + 1;
+    var ctl = STRAT_IN.map(function (c) {
+      return '<label class="st-in"><span>' + c[1] + ' <b data-st-out="' + c[0] + '">' + stratFmt(c, STRAT[c[0]]) + '</b></span><input type="range" data-st="' + c[0] + '" min="' + c[2] + '" max="' + c[3] + '" step="' + c[4] + '" value="' + STRAT[c[0]] + '"></label>';
+    }).join("");
+    var goal = function (k, l) { return '<button type="button" data-st-goal="' + k + '" aria-pressed="' + (STRAT.goal === k) + '">' + l + "</button>"; };
+    return '<section class="card grow" id="strategyCard"><div class="today-head"><div><h2>Strategy to 50</h2><p class="sub">Every plan we could run, from today\'s homes, loans, rent and free cash to ' + F.RULES.TARGET_YEAR + ', the year Sam turns 50. Owner loans count as debt.</p></div>' +
+      '<span class="seg" role="group" aria-label="Best for">' + goal("income", "Most income at 50") + goal("cash", "Most cash by 60") + goal("equity", "Most equity at 50") + "</span></div>" +
+      '<div id="stratOut">' + stratOut() + "</div>" +
+      '<details class="st-ctl"' + (STRAT.open ? " open" : "") + ' data-st-open><summary>Change the assumptions</summary><div class="st-grid">' + ctl +
+      '<label class="st-in st-chk"><span><input type="checkbox" data-st="refi"' + (STRAT.refi ? " checked" : "") + '> Refinance loans above the new rate</span>' +
+      '<span class="st-pair">to <input type="number" data-st="refiRate" min="3" max="9" step="0.125" value="' + STRAT.refiRate + '">% in <input type="number" data-st="refiYear" min="' + s.year + '" max="' + F.RULES.TARGET_YEAR + '" step="1" value="' + STRAT.refiYear + '"></span></label>' +
+      '</div><p class="m">Repairs: what\'s booked on the P&amp;L plus this share of rent for roofs, furnaces and turnovers (older homes run 8–10% all in). A new buy puts ' + Math.round(F.RULES.BUY.cashPct * 100) + "% of the price down, borrows " + Math.round(F.RULES.BUY.loanPct * 100) + "% over " + F.RULES.BUY.years + " years, and runs " + Math.round(F.RULES.BUY.opexPct * 100) + "% of rent in costs. <button type=\"button\" class=\"act\" data-st-reset>Reset</button></p></details></section>" +
+      '<div id="houseHeat">' + houseHeat() + "</div>";
+  }
+  function stratFmt(c, v) { return c[5] === "$" ? money(+v) : c[5] === "$/mo" ? money(+v) + "/mo" : (+v) + (c[5].charAt(0) === "%" ? c[5] : " " + c[5]); }
+  var STRAT_RUN = null;
+  function stratOut() {
+    var FIN = STRAT_FIN, s = stratInput(FIN), T = F.RULES.TARGET_YEAR;
+    var P = F.plans(s, T, STRAT.goal, STRAT.draw), best = P[0];
+    var find = function (fn) { return P.filter(fn)[0]; };
+    var coast = find(function (o) { return o.plan.grow === "none"; });
+    var cmp = [best, find(function (o) { return o.plan.grow === "paydown"; }), find(function (o) { return o.plan.grow === "buy-then-paydown"; }),
+      find(function (o) { return o.plan.grow === "paydown" && o.plan.until === T; }), find(function (o) { return o.plan.grow === "buy" && o.plan.until === T; }), coast]
+      .filter(function (o, i, a) { return o && a.indexOf(o) === i; });
+    var sel = find(function (o) { return planId(o.plan) === STRAT.pick; }) || best;
+    STRAT_RUN = sel;
+    var r = sel.r, y1 = r.years[0], real = function (n) { return n / Math.pow(1.03, T - s.year); };
+    var loanBy = {}; r.loans.forEach(function (l) { loanBy[l.name] = l; });
+    var freed = function (name) { var l = loanBy[name], o = (s.loans.filter(function (x) { return x.name === name; })[0]) || l; return o.payment ? o.payment : o.balance * o.rate / 12; };
+    // This year, in plain steps.
+    var now = [];
+    if (y1.paidOut > 0) now.push("Pay out about " + money(y1.paidOut / 12) + " a month (" + money(y1.paidOut) + " for the year).");
+    if (y1.mode === "paydown" && y1.ev.extra.length) now.push("Send about " + money(y1.ev.extra[0].amount / 12) + " a month extra to <b>" + esc(y1.ev.extra[0].name) + "</b>" +
+      (function (n) { var o = s.loans.filter(function (x) { return x.name === n; })[0]; return o ? " (" + pct1(o.rate) + ", " + money(o.balance) + " owed)" : ""; })(y1.ev.extra[0].name) + ". It frees the most monthly payment per dollar.");
+    if (y1.mode === "buy") now.push(y1.ev.buys ? (y1.ev.buys > 1 ? "Buy " + y1.ev.buys + " homes that meet" : "Buy a home that meets") + " the buy box (about " + money(s.buy.price) + " all in, " + money(s.buy.rent) + "/mo rent)." :
+      "Save the " + money(y1.freeCash) + " toward a down payment (" + money(s.buy.price * s.buy.cashPct) + " per home). Pass on anything that doesn't beat the numbers below.");
+    if (s.cash > 0 && y1.mode !== "none") now.push(money(s.cash) + " already free above the reserve goes in on day one.");
+    now.push("Keep the reserve on Money untouched, and raise rent at each renewal (the plan assumes " + STRAT.rent + "% a year).");
+    // Milestones: buys, payoffs, the switch, debt-free, 50.
+    var ms = [], lastMode = y1.mode;
+    r.years.forEach(function (x) {
+      if (x.year > T + 2) return;
+      if (x.mode !== lastMode && x.year > s.year) ms.push([x.year, x.mode === "paydown" ? "Stop buying; every spare dollar goes on the loans" : x.mode === "none" ? "Start paying out all free cash" : "Start buying", ""]);
+      lastMode = x.mode;
+      if (x.ev.buys) ms.push([x.year, "Buy " + x.ev.buys + " home" + (x.ev.buys > 1 ? "s" : ""), ""]);
+      x.ev.off.forEach(function (n) { if (!/^Home bought/.test(n)) ms.push([x.year, esc(n) + " paid off", "+" + money(freed(n)) + "/mo"]); });
+      if (x.debt < 1 && x === r.years.filter(function (z) { return z.debt < 1; })[0]) ms.push([x.year, "<b>Debt-free</b>", money(x.freeCash) + "/yr"]);
+      if (x.year === T) ms.push([x.year, "<b>Sam turns 50</b>", money(x.freeCash) + "/yr"]);
     });
-    var best = plans.reduce(function (a, p) { return p.at.freeCash > a.at.freeCash ? p : a; });
-    var coast = plans[0], pay = plans[3];
-    var br = Math.round(Rl.BUY.rate * 10000) / 100 + "%";
-    var real = function (n) { return n / Math.pow(1 + 0.03, T - s.year); };
-    var h = '<section class="card grow" id="strategyCard"><h2>Strategy to 50</h2><p class="sub">Every plan starts from today\'s homes, loans, rent and free cash, and runs to ' + T +
-      ", the year Sam turns 50. Owner loans count as debt. Dollars are future dollars; " + money(Math.round(real(100000) / 1000) * 1000) + " in " + T + " buys what $100,000 does today.</p>";
-    h += '<section class="kpis k3">' +
-      kpi("Free cash next year", money(coast.y1.freeCash), "after loan payments and a repairs set-aside") +
-      kpi("Coasting, at 50", money(coast.at.freeCash), "a year, still owing " + money(coast.at.debt)) +
-      kpi("Paying it all down, at 50", '<span class="pos">' + money(pay.at.freeCash) + "</span>", pay.debtFree ? "a year, debt-free in " + pay.debtFree : "a year, owing " + money(pay.at.debt)) +
-      "</section>";
-    h += '<div class="tbl-wrap"><table class="fin-t"><thead><tr><th>Plan</th><th>A year at 50</th><th>Paid out before 50</th><th>Owed at 50</th><th>Equity at 50</th><th>Paid out by 60</th></tr></thead><tbody>' +
-      plans.map(function (p) {
-        return "<tr" + (p === best ? ' class="pl"' : "") + "><td>" + esc(p.name) + (p.at.homesBought ? '<br><span class="m">' + p.at.homesBought + " homes bought</span>" : "") + "</td><td>" + money(p.at.freeCash) + "</td><td>" + money(p.out) +
-          "</td><td>" + money(p.at.debt) + "</td><td>" + money(p.at.equity) + "</td><td>" + money(p.out60) + "</td></tr>";
+    var h = '<div class="st-plan"><p class="st-k">' + (sel === best ? "The plan" : "Looking at") + '</p><p class="st-say">' + planSay(sel, T) + ".</p>" +
+      '<section class="kpis k4">' + kpi("Free cash, " + s.year, money(y1.freeCash), "after loan payments and repairs") +
+      kpi("A year at 50", '<span class="pos">' + money(sel.atT.freeCash) + "</span>", "about " + money(real(sel.atT.freeCash)) + " in today's dollars") +
+      kpi(sel.debtFree ? "Debt-free" : "Owed at 50", sel.debtFree ? String(sel.debtFree) : money(sel.atT.debt), sel.debtFree ? "every loan, owner loans too" : "of " + money(s.loans.reduce(function (a, l) { return a + l.balance; }, 0)) + " today") +
+      kpi("Paid out before 50", money(sel.outT), "to the two of us, " + s.year + "–" + T) + "</section>" +
+      (sel !== best ? '<p class="m">Best for this goal is: ' + planSay(best, T) + '. <button type="button" class="act" data-st-pick="">Show the best plan</button></p>' : "") + "</div>";
+    h += '<div class="st-two"><div><h3>This year</h3><ol class="plan">' + now.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ol></div>" +
+      '<div><h3>Milestones</h3><ul class="st-ms">' + ms.slice(0, 14).map(function (m) { return "<li><b>" + m[0] + "</b><span>" + m[1] + "</span><span class=\"m\">" + m[2] + "</span></li>"; }).join("") + "</ul></div></div>";
+    h += stratChart(sel, coast, s.year, T);
+    h += '<h3>Compare plans</h3><p class="m">Tap a plan to see it above.</p><div class="tbl-wrap"><table class="fin-t st-cmp"><thead><tr><th>Plan</th><th>A year at 50</th><th>Paid out before 50</th><th>Owed at 50</th><th>Equity at 50</th><th>Paid out by 60</th></tr></thead><tbody>' +
+      cmp.map(function (o) {
+        return '<tr data-st-pick="' + planId(o.plan) + '" class="' + (o === sel ? "on" : "") + '" tabindex="0"><td>' + (o === best ? '<span class="pill pos">Best</span> ' : "") + planSay(o, T) + "</td><td>" + money(o.atT.freeCash) + "</td><td>" + money(o.outT) +
+          "</td><td>" + money(o.atT.debt) + "</td><td>" + money(o.atT.equity) + "</td><td>" + money(o.out10) + "</td></tr>";
       }).join("") + "</tbody></table></div>";
-    var path = pay.r.years.filter(function (x, i) { return i % 2 === 0 || x.year === T; }).filter(function (x) { return x.year <= T; });
-    h += '<p class="m"><b>Paying it all down, year by year</b> (free cash / still owed): ' + path.map(function (x) { return x.year + " " + short(x.freeCash) + " / " + short(x.debt); }).join(", ") +
-      ". Extra goes to the loan that frees the most monthly payment per dollar, so each payoff raises cash flow right away.</p>";
-    h += '<ol class="plan">' +
-      "<li><b>Debt is the lever, not more houses.</b> Loan payments take " + pct1((coast.y1.debtService) / coast.y1.noi) + " of NOI today. A new rental at " + br + " adds only a little cash flow. A few early buys and then pay-down lands near the same income at 50 with more equity, but falls behind if rents and values grow slower than planned; buying with everything gives the most equity and the least income at 50.</li>" +
-      "<li><b>Send every spare dollar to pay-down, and hold off on draws.</b> Even a $15k yearly draw starves the snowball in the early years, when free cash is thin.</li>" +
-      "<li><b>Buy only a standout.</b> A deal that clears 10%+ cash-on-cash after reserves (deep wholesaler discount) beats paying down " + br + " debt. Otherwise pass.</li>" +
-      "<li><b>Refinance the 7%+ loans if rates reach about 6.25%.</b> It frees cash now and speeds the snowball. Don't sell the thin homes: rent growth turns them positive, and selling cuts income at 50.</li>" +
-      "<li><b>Raise rent at every renewal.</b> The plan assumes " + pct1(Rl.RENT_GROWTH) + " a year; most rents already sit at or above market, so steady bumps matter more than a one-time push.</li></ol>";
-    h += '<p class="m">What has to be true: rents +' + pct1(Rl.RENT_GROWTH) + ", costs +" + pct1(Rl.COST_GROWTH) + ", values +" + pct1(Rl.MARKET_GROWTH) + " a year; repairs " + pct1(Rl.REPAIRS_EXTRA) +
-      " of rent above what's booked; no income tax or management fees counted. Change the assumptions under RULES in dashboard/finance.js. Not financial advice.</p></section>";
+    // Loans: normal payoff vs this plan.
+    var hm = {}; FIN.R.homes.forEach(function (x) { hm[x.name] = x; });
+    var rows = r.loans.filter(function (l) { return !/^Home bought/.test(l.name); }).sort(function (a, b) { return (a.off || 9999) - (b.off || 9999); });
+    h += '<details class="st-ctl"><summary>Loan payoff schedule</summary><div class="tbl-wrap"><table class="fin-t"><thead><tr><th>Loan</th><th>Rate</th><th>Owed today</th><th>On schedule</th><th>This plan</th><th>Frees</th></tr></thead><tbody>' +
+      rows.map(function (l) {
+        var o = s.loans.filter(function (x) { return x.name === l.name; })[0] || l, x = hm[l.name];
+        var sched = !o.payment ? "never (interest-only)" : x && x.monthsLeft != null ? String(s.year + Math.ceil(x.monthsLeft / 12) - 1) : "—";
+        return "<tr><td>" + esc(l.name) + (l.refi ? ' <span class="m">refinanced</span>' : "") + "</td><td>" + pct1(o.rate) + "</td><td>" + money(o.balance) + "</td><td>" + sched + "</td><td><b>" + (l.off || "after " + (T + 10)) + "</b></td><td>" + money(freed(l.name)) + "/mo</td></tr>";
+      }).join("") + "</tbody></table></div></details>";
+    // Year by year.
+    h += '<details class="st-ctl"><summary>Year by year</summary><div class="tbl-wrap"><table class="fin-t"><thead><tr><th>Year</th><th>Free cash</th><th>Paid out</th><th>Where the rest goes</th><th>Paid off</th><th>Owed after</th></tr></thead><tbody>' +
+      r.years.filter(function (x) { return x.year <= T + 5; }).map(function (x) {
+        var go = x.mode === "buy" ? (x.ev.buys ? "Bought " + x.ev.buys + " home" + (x.ev.buys > 1 ? "s" : "") : "Saved toward a down payment") :
+          x.ev.extra.length ? x.ev.extra.map(function (e) { return esc(e.name) + " " + short(e.amount); }).join(", ") : x.mode === "none" ? "—" : "";
+        return "<tr" + (x.year === T ? ' class="pl"' : "") + "><td>" + x.year + (x.year === T ? " (50)" : "") + "</td><td>" + money(x.freeCash) + "</td><td>" + money(x.paidOut) + "</td><td>" + go + "</td><td>" + x.ev.off.map(esc).join(", ") + "</td><td>" + money(x.debt) + "</td></tr>";
+      }).join("") + "</tbody></table></div></details>";
+    h += '<p class="m">What has to be true: rents +' + STRAT.rent + "%, costs +" + STRAT.cost + "%, values +" + STRAT.value + "% a year; repairs as booked plus " + STRAT.repairs +
+      "% of rent; no income tax or management fees. Future dollars unless noted. Not financial advice.</p>";
     return h;
   }
+  // Free cash a year, this plan against coasting, to 60. Plain SVG, colors from the page's tokens.
+  function stratChart(sel, coast, y0, T) {
+    var A = sel.r.years, C = coast.r.years, W = 640, H = 180, L = 46, B = 22;
+    var max = Math.max.apply(null, A.concat(C).map(function (x) { return x.freeCash; })) || 1, n = A.length - 1;
+    var X = function (i) { return L + (W - L - 8) * i / n; }, Y = function (v) { return H - B - (H - B - 8) * Math.max(0, v) / max; };
+    var line = function (rows) { return rows.map(function (x, i) { return (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(x.freeCash).toFixed(1); }).join(" "); };
+    var iT = A.findIndex(function (x) { return x.year === T; });
+    var ticks = [0, 0.5, 1].map(function (f) { return '<text x="' + (L - 6) + '" y="' + (Y(max * f) + 4) + '" text-anchor="end">' + short(max * f) + "</text>"; }).join("");
+    var yrs = A.filter(function (x, i) { return i % 4 === 0; }).map(function (x) { var i = A.indexOf(x); return '<text x="' + X(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + x.year + "</text>"; }).join("");
+    return '<figure class="st-chart"><svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Free cash a year: this plan reaches ' + money(sel.atT.freeCash) + " at 50, coasting " + money(coast.atT.freeCash) + '">' +
+      '<line class="ax" x1="' + L + '" x2="' + W + '" y1="' + Y(0) + '" y2="' + Y(0) + '"/>' + (iT >= 0 ? '<line class="t50" x1="' + X(iT) + '" x2="' + X(iT) + '" y1="8" y2="' + Y(0) + '"/><text class="t50l" x="' + (X(iT) + 4) + '" y="18">50</text>' : "") +
+      '<path class="coast" d="' + line(C) + '"/><path class="sel" d="' + line(A) + '"/>' + ticks + yrs + "</svg>" +
+      '<figcaption><span class="st-sw sel"></span>This plan <span class="st-sw coast"></span>Coasting · free cash a year, to ' + (T + 10) + "</figcaption></figure>";
+  }
+  // Every home ranked, a heat map like the Favor Index: darker green is better within each column; red is losing money.
+  var HEAT_COLS = [
+    ["cf", "Cash flow / yr", function (x) { return x.cashFlow; }, money, 1], ["cap", "Cap rate", function (x) { return x.cap; }, pct1, 1],
+    ["dscr", "Debt coverage", function (x) { return x.dscr; }, x2, 1], ["eq", "Equity", function (x) { return x.ltv == null ? null : 1 - x.ltv; }, pct1, 1],
+    ["rate", "Loan rate", function (x) { return x.balance > 0 ? x.rate : 0; }, pct1, -1], ["yield", "Rent ÷ value", function (x) { return x.income != null && x.value ? x.income / x.value : null; }, pct1, 1],
+  ];
+  function houseHeat() {
+    var FIN = STRAT_FIN; if (!FIN) return "";
+    var homes = FIN.R.homes.filter(function (x) { return x.inPnl; });
+    if (homes.length < 2) return "";
+    var pct = {}; // percentile of each home in each column, 0 worst … 1 best
+    HEAT_COLS.forEach(function (c) {
+      var vals = homes.map(function (x) { var v = c[2](x); return v == null ? null : v * c[4]; }).filter(function (v) { return v != null; }).sort(function (a, b) { return a - b; });
+      pct[c[0]] = function (x) { var v = c[2](x); if (v == null) return null; v *= c[4]; return vals.length < 2 ? 0.5 : vals.lastIndexOf(v) / (vals.length - 1); };
+    });
+    var order = {}; if (STRAT_RUN) STRAT_RUN.r.loans.filter(function (l) { return l.off; }).sort(function (a, b) { return a.off - b.off; }).forEach(function (l, i) { order[l.name] = { n: i + 1, year: l.off }; });
+    var rows = homes.map(function (x) {
+      var ps = HEAT_COLS.map(function (c) { return pct[c[0]](x); }).filter(function (v) { return v != null; });
+      return { x: x, score: ps.length ? ps.reduce(function (a, b) { return a + b; }, 0) / ps.length : 0 };
+    });
+    var sk = STRAT.hsort, col = HEAT_COLS.filter(function (c) { return c[0] === sk; })[0];
+    rows.sort(function (a, b) { return col ? ((col[2](b.x) == null ? -1e9 : col[2](b.x) * col[4]) - (col[2](a.x) == null ? -1e9 : col[2](a.x) * col[4])) : b.score - a.score; });
+    var tone = function (p) { return p == null ? "hmunset" : p < 0.2 ? "hm0" : p < 0.45 ? "hm1" : p < 0.7 ? "hm2" : p < 0.88 ? "hm3" : "hm4"; };
+    var th = function (k, l) { return '<th class="' + (sk === k ? "sorted" : "") + '"><button type="button" data-heat-sort="' + k + '">' + l + "</button></th>"; };
+    return '<section class="card grow"><h2>House rankings</h2><p class="sub">Every home side by side. Each column is shaded against the other homes: darker green is better, red is losing money. Tap a column to sort.</p>' +
+      '<div class="tbl-wrap"><table class="heat"><thead><tr><th>#</th><th></th>' + HEAT_COLS.map(function (c) { return th(c[0], c[1]); }).join("") + th("score", "Overall") + "<th>In the plan</th></tr></thead><tbody>" +
+      rows.map(function (r, i) {
+        var o = order[r.x.name];
+        return '<tr><td class="rk">' + (i + 1) + '</td><td class="name">' + esc(r.x.name) + "</td>" + HEAT_COLS.map(function (c) {
+          var v = c[2](r.x), p = pct[c[0]](r.x), cls = c[0] === "cf" && v < 0 ? "hmneg" : tone(p);
+          return '<td class="cell ' + cls + '">' + (v == null ? "—" : c[3](v)) + "</td>";
+        }).join("") + '<td class="cell ' + tone(r.score) + '">' + Math.round(r.score * 100) + "</td><td class=\"m\">" + (r.x.balance > 0 ? (o ? "Paid off " + o.year : "Still owed at 60") : "No loan") + "</td></tr>";
+      }).join("") + "</tbody></table></div>" +
+      '<p class="hm-legend"><span class="st-sw hmneg"></span>Losing money <span class="st-sw hm0"></span>Weakest <span class="st-sw hm1"></span><span class="st-sw hm2"></span><span class="st-sw hm3"></span><span class="st-sw hm4"></span>Best · Overall is the average shading across the six columns. Cash flow uses this year\'s actual rent and costs.</p></section>';
+  }
+  function stratRedraw() { stratSave(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); }
+  document.addEventListener("input", function (e) {
+    var k = e.target.getAttribute && e.target.getAttribute("data-st");
+    if (!k || !STRAT_FIN) return;
+    STRAT[k] = e.target.type === "checkbox" ? e.target.checked : +e.target.value;
+    var c = STRAT_IN.filter(function (x) { return x[0] === k; })[0], lab = document.querySelector('[data-st-out="' + k + '"]');
+    if (c && lab) lab.textContent = stratFmt(c, STRAT[k]);
+    stratRedraw();
+  });
+  document.addEventListener("toggle", function (e) { if (e.target.hasAttribute && e.target.hasAttribute("data-st-open")) { STRAT.open = e.target.open; stratSave(); } }, true);
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest && e.target.closest("[data-st-goal],[data-st-pick],[data-heat-sort],[data-st-reset]");
+    if (!t || !STRAT_FIN) return;
+    if (t.hasAttribute("data-st-goal")) { STRAT.goal = t.getAttribute("data-st-goal"); STRAT.pick = "";
+      [].forEach.call(document.querySelectorAll("[data-st-goal]"), function (b) { b.setAttribute("aria-pressed", b === t); }); }
+    else if (t.hasAttribute("data-st-pick")) STRAT.pick = t.getAttribute("data-st-pick");
+    else if (t.hasAttribute("data-heat-sort")) STRAT.hsort = t.getAttribute("data-heat-sort");
+    else {
+      Object.assign(STRAT, STRAT0, { pick: "", refiYear: 0 });
+      STRAT_IN.forEach(function (c) { var i = document.querySelector('[data-st="' + c[0] + '"]'), l = document.querySelector('[data-st-out="' + c[0] + '"]'); if (i) i.value = STRAT[c[0]]; if (l) l.textContent = stratFmt(c, STRAT[c[0]]); });
+      var ck = document.querySelector('[data-st="refi"]'); if (ck) ck.checked = false;
+      var rr = document.querySelector('[data-st="refiRate"]'); if (rr) rr.value = STRAT.refiRate;
+    }
+    stratRedraw();
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target.matches && e.target.matches("tr[data-st-pick]")) e.target.click(); });
 
   var HEALTH = { data: null, loading: false, err: "" };
   function loadHealth(force) {
