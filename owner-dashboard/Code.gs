@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08e';
+const CODE_VERSION = '2026-12-08f';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -85,11 +85,11 @@ const CONFIG = {
   // PRICE_MAX is a starting guess; set it to the most you'd pay for a house before rehab.
   MARKET: {
     CITY: 'Fort Wayne', STATE: 'IN',
-    ZIPS: ['46802', '46804', '46805', '46807', '46808', '46809', '46814', '46815', '46816', '46819', '46825'],
+    ZIPS: ['46802', '46803', '46804', '46805', '46806', '46807', '46808', '46809', '46814', '46815', '46816', '46818', '46819', '46825', '46835', '46845'],
     TYPES: ['Single Family', 'Multi-Family'],
     PRICE_MIN: 40000, PRICE_MAX: 250000,
-    SQFT_MIN: 600, SQFT_MAX: 2200,
-    MIN_DAYS: 60, // only homes listed at least this long
+    SQFT_MIN: 600, SQFT_MAX: 2600, // 2,600 lets most duplexes in
+    MIN_DAYS: 0, // only homes listed at least this long (0 = everything; seller motivation still scores days listed)
   },
 
   // ----- Rental read on a listed home (rough: to sort listings, not to underwrite a loan) -----
