@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08c';
+const CODE_VERSION = '2026-12-08d';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -609,7 +609,11 @@ function ownRents_() {
     const units = readListings_(ss).units || [];
     const rentBy = {};
     // Roommates each carry their share of the rent (Violet: $775 + $775), so a home's rent is the sum of its rows.
-    readTenants_(ss, units).forEach((t) => { if (t.rent > 0) rentBy[t.unitId] = (rentBy[t.unitId] || 0) + t.rent; });
+    // Skip past tenants (a dated lease end before today; holdovers are marked month-to-month), or a move-out doubles the home's rent.
+    const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    readTenants_(ss, units).forEach((t) => {
+      if (t.rent > 0 && !(/^\d{4}-/.test(t.leaseEnd) && t.leaseEnd < today)) rentBy[t.unitId] = (rentBy[t.unitId] || 0) + t.rent;
+    });
     const skip = CONFIG.RENTAL.SKIP_UNITS || [];
     return units.filter((u) => rentBy[u.id] && u.zip && skip.indexOf(u.id) < 0).map((u) => ({ zip: String(u.zip), beds: Number(u.beds) || 0, rent: rentBy[u.id] }));
   } catch (e) { return []; }
