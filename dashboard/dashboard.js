@@ -2542,10 +2542,12 @@
     if (!M) return h + (MARKET.err ? "" : '<p class="empty">Loading the list…</p>') + "</section>";
     var rows = M.rows || [], box = M.box || {};
     // Homes can come from a scan or be loaded from Redfin, so show whatever is saved.
-    if (!rows.length) h += '<p class="empty">' + (!M.hasKey ? "Nothing saved yet, and Scan now needs your RentCast key." : !M.scan ? "Nothing saved yet. Scan now uses 1 of your " + M.limit + " RentCast lookups for the month." : "Nothing in your buy box has sat " + box.MIN_DAYS + "+ days.") + "</p>";
+    if (!rows.length) h += '<p class="empty">' + (!M.hasKey ? "Nothing saved yet, and Scan now needs your RentCast key." : !M.scan ? "Nothing saved yet. Scan now uses 1 of your " + M.limit + " RentCast lookups for the month." : "Nothing in your buy box right now.") + "</p>";
     else h += mkList(rows, box);
     if (M.scan) h += '<p class="m" style="margin:12px 0 0">Last scan ' + fmtDate(new Date(M.scan.at)) + ": " + M.scan.returned + " listings checked, " + M.scan.fit + " fit. RentCast lookups this month: " + M.used + " of " + M.limit + ".</p>";
-    if (box.ZIPS) h += '<p class="m" style="margin:4px 0 0">Buy box: ' + esc(box.ZIPS.join(", ")) + "; " + short(box.PRICE_MIN) + " to " + short(box.PRICE_MAX) + "; " + box.SQFT_MIN + " to " + box.SQFT_MAX.toLocaleString("en-US") + " sq ft; houses and small multi-unit; listed " + box.MIN_DAYS + "+ days.</p>";
+    if (box.ZIPS) h += '<p class="m" style="margin:4px 0 0">Buy box: ' + esc(box.ZIPS.join(", ")) + "; " + short(box.PRICE_MIN) + " to " + short(box.PRICE_MAX) + "; " + box.SQFT_MIN + " to " + box.SQFT_MAX.toLocaleString("en-US") + " sq ft; houses and small multi-unit" + (box.MIN_DAYS ? "; listed " + box.MIN_DAYS + "+ days" : "") + ".</p>";
+    var zr = M.zipRents || {}, zk = Object.keys(zr).sort();
+    if (zk.length) h += '<p class="m" style="margin:4px 0 0">Zip rents (RentCast median, all homes): ' + esc(zk.map(function (z) { return z + " $" + zr[z].all.toLocaleString("en-US"); }).join(", ")) + ".</p>";
     var RL = M.rental;
     if (RL) h += '<p class="m" style="margin:4px 0 0">Rental read: ' + Math.round(RL.DOWN * 100) + "% down at " + (RL.RATE * 100).toFixed(2).replace(/\.?0+$/, "") + "%, tax " + Math.round(RL.TAX_RATE * 100) + "% of price a year, insurance " + money(RL.INSURANCE) + "/mo, " + (RL.RESERVES * 100).toFixed(1).replace(/\.0$/, "") + "% of rent held for vacancy and repairs" + (RL.RESERVES_FROM ? " (your " + RL.RESERVES_FROM.from + " average from the P&Ls)" : "") + (RL.CAPEX ? " plus " + Math.round(RL.CAPEX * 100) + "% for replacements" : "") + "; needs " + money(RL.MIN_CASH_FLOW) + "/mo cash flow per door. Walk-away never goes above asking. Rents from " + (M.ownRents || 0) + " of your homes." +
       (M.flaggedComps ? " " + M.flaggedComps + " comps that look wrong are left out (see Comps)." : "") + "</p>";
@@ -2737,7 +2739,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-08e"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-08g"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };

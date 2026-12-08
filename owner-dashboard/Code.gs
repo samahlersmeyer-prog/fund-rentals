@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08e';
+const CODE_VERSION = '2026-12-08g';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -85,11 +85,11 @@ const CONFIG = {
   // PRICE_MAX is a starting guess; set it to the most you'd pay for a house before rehab.
   MARKET: {
     CITY: 'Fort Wayne', STATE: 'IN',
-    ZIPS: ['46802', '46804', '46805', '46807', '46808', '46809', '46814', '46815', '46816', '46819', '46825'],
+    ZIPS: ['46802', '46803', '46804', '46805', '46806', '46807', '46808', '46809', '46814', '46815', '46816', '46818', '46819', '46825', '46835', '46845'],
     TYPES: ['Single Family', 'Multi-Family'],
     PRICE_MIN: 40000, PRICE_MAX: 250000,
-    SQFT_MIN: 600, SQFT_MAX: 2200,
-    MIN_DAYS: 60, // only homes listed at least this long
+    SQFT_MIN: 600, SQFT_MAX: 2600, // 2,600 lets most duplexes in
+    MIN_DAYS: 0, // only homes listed at least this long (0 = everything; seller motivation still scores days listed)
   },
 
   // ----- Rental read on a listed home (rough: to sort listings, not to underwrite a loan) -----
@@ -499,8 +499,8 @@ function marketRent_(own, zip, beds, multi, zipRents) {
   const med = (xs) => { const a = xs.slice().sort((p, q) => p - q); return a.length ? a[Math.floor((a.length - 1) / 2)] : null; };
   // How this zip rents next to the zips our sample homes sit in: by bedrooms when RentCast has it for every zip involved, else all homes.
   const scale = (est, b, from) => {
-    const zr = zipRents || {}, zs = from.map((u) => u.zip);
-    if (!zr[zip] || zs.some((z) => !zr[z])) return est;
+    const zr = zipRents || {}, zs = from.map((u) => u.zip).filter((z) => zr[z]); // compare only to sample homes whose zip we have
+    if (!zr[zip] || !zs.length) return est;
     const byBeds = [zip].concat(zs).every((z) => zr[z].beds && zr[z].beds[b]);
     const lvl = (z) => (byBeds ? zr[z].beds[b] : zr[z].all);
     const f = Math.max(0.6, Math.min(1.4, lvl(zip) / med(zs.map(lvl))));
@@ -796,7 +796,7 @@ function marketData_() {
     return Object.assign(m, { read: marketRead_(m, ctx) });
   }).filter(Boolean);
   let scan = null; try { scan = JSON.parse(prop_('MARKET_SCAN') || 'null'); } catch (e) {}
-  return { rows: rows, scan: scan, box: CONFIG.MARKET, rental: rental, flip: CONFIG.FLIP, rehabRates: CONFIG.REHAB_PER_SQFT, ownRents: ctx.own.length, flaggedComps: ctx.comps.filter((c) => c.flag).length,
+  return { rows: rows, scan: scan, box: CONFIG.MARKET, rental: rental, flip: CONFIG.FLIP, rehabRates: CONFIG.REHAB_PER_SQFT, ownRents: ctx.own.length, zipRents: ctx.zipRents, flaggedComps: ctx.comps.filter((c) => c.flag).length,
     used: rentcastUsed_(), limit: CONFIG.RENTCAST_MONTHLY_LIMIT, hasKey: !!prop_('RENTCAST_API_KEY'), stages: MARKET_STAGES };
 }
 function getMarket() { requireOwner_(); return marketData_(); }
