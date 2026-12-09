@@ -982,3 +982,9 @@ table.heat td.m { white-space: nowrap; font-size: 12.5px; color: var(--muted); }
   --hm0: #1F2438; --hm1: #173A2B; --hm2: #1F5A3E; --hm3: #2C8A5B; --hm4: #4EC48A;
 }
 :root[data-theme="dark"] .hm4 { color: #0E1120; }
+.sc-sweet { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px; }
+.sc-sweet h3 { font: 700 15px var(--sans); margin: 12px 0 4px; }
+.sc-sweet svg { display: block; width: 100%; height: auto; font: 12px var(--sans); fill: var(--muted); }
+.sc-sweet rect { fill: var(--bar-out); } .sc-sweet rect.best { fill: var(--pos); }
+.sc-sweet .best-l { fill: var(--pos); font-weight: 700; }
+.sc-sweet-say { margin: 6px 0 10px; }

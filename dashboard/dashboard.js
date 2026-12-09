@@ -2983,7 +2983,7 @@
 
   // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
   // assumptions on sliders. The controls render once; moving one redraws only the results (#stratOut) and the house map.
-  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041 };
+  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041, riskPer: 2500, riskClimb: 10 };
   var STRAT = Object.assign({ goal: "target", refiYear: 0, pick: "", hsort: "score" }, STRAT0), STRAT_FIN = null;
   try { Object.assign(STRAT, JSON.parse(localStorage.getItem("stratView")) || {}); } catch (e) {}
   var STRAT_IN = [
@@ -2992,6 +2992,7 @@
     ["buyRate", "Loan rate on a new buy", 4, 9.5, 0.125, "%"], ["buyPrice", "New buy: value once fixed up", 60000, 250000, 5000, "$"], ["buyRent", "New buy: rent", 800, 2500, 25, "$/mo"],
     ["target", "Goal at 50, each of us (today's dollars)", 1000, 15000, 500, "$/mo"], ["perYear", "No-cash-out buys a year", 0, 2, 0.5, "homes/yr"], ["flip", "Flip profit a year", 0, 60000, 2500, "$"],
     ["payFrom", "Start paying us out", 2027, 2041, 1, "yr"],
+    ["riskPer", "Risk + hassle, each home we add", 0, 10000, 250, "$/yr"], ["riskClimb", "…worse with each home we add", 0, 30, 1, "%"],
   ];
   // The goal slider is per owner, per month, in today's dollars; the plan math wants the Fund's free cash a year at 50.
   function stratTarget(y0) { return STRAT.target * 2 * 12 * Math.pow(1.03, F.RULES.TARGET_YEAR - y0); }
@@ -3006,7 +3007,7 @@
     var st = STRAT;
     return { year: y0, income: t.income, opex: t.income - t.noi + t.income * st.repairs / 100, cash: Math.max(0, FIN.res.free || 0), loans: loans, value: t.value,
       rentGrowth: st.rent / 100, costGrowth: st.cost / 100, appreciation: st.value / 100,
-      buy: Object.assign({}, Rl.BUY, { rate: st.buyRate / 100, price: st.buyPrice, rent: st.buyRent }), flip: st.flip, ncoop: Object.assign({}, Rl.NCOOP, { perYear: st.perYear }),
+      buy: Object.assign({}, Rl.BUY, { rate: st.buyRate / 100, price: st.buyPrice, rent: st.buyRent }), flip: st.flip, ncoop: Object.assign({}, Rl.NCOOP, { perYear: st.perYear }), risk: { perHome: st.riskPer, climb: st.riskClimb / 100 },
       refi: st.refi ? { year: st.refiYear || y0 + 1, rate: st.refiRate / 100, min: st.refiRate / 100 + 0.005 } : null };
   }
   function planId(p) { return [p.grow, p.until || "", p.buyUntil || ""].join(":"); }
@@ -3038,7 +3039,7 @@
       '</div><p class="m">Repairs: what\'s booked on the P&amp;L plus this share of rent for roofs, furnaces and turnovers (older homes run 8–10% all in). A new buy puts ' + Math.round(F.RULES.BUY.cashPct * 100) + "% of the price down, borrows " + Math.round(F.RULES.BUY.loanPct * 100) + "% over " + F.RULES.BUY.years + " years, and runs " + Math.round(F.RULES.BUY.opexPct * 100) + "% of rent in costs. <button type=\"button\" class=\"act\" data-st-reset>Reset</button></p></details></section>" +
       scLab() + '<div id="houseHeat">' + houseHeat() + "</div>";
   }
-  function stratFmt(c, v) { return c[5] === "yr" ? (+v > F.RULES.TARGET_YEAR ? "after 50 (everything goes back in)" : "in " + v) : c[5] === "$" ? money(+v) : c[5] === "$/mo" ? money(+v) + "/mo" : (+v) + (c[5].charAt(0) === "%" ? c[5] : " " + c[5]); }
+  function stratFmt(c, v) { return c[5] === "yr" ? (+v > F.RULES.TARGET_YEAR ? "after 50 (everything goes back in)" : "in " + v) : c[5] === "$" ? money(+v) : c[5] === "$/mo" ? money(+v) + "/mo" : c[5] === "$/yr" ? money(+v) + "/yr" : (+v) + (c[5].charAt(0) === "%" ? c[5] : " " + c[5]); }
   var STRAT_RUN = null;
   function stratOut() {
     var FIN = STRAT_FIN, s = stratInput(FIN), T = F.RULES.TARGET_YEAR;
@@ -3105,7 +3106,7 @@
         return "<tr" + (x.year === T ? ' class="pl"' : "") + "><td>" + x.year + (x.year === T ? " (50)" : "") + "</td><td>" + money(x.freeCash) + "</td><td>" + money(x.paidOut) + "</td><td>" + go + "</td><td>" + x.ev.off.map(esc).join(", ") + "</td><td>" + money(x.debt) + "</td></tr>";
       }).join("") + "</tbody></table></div></details>";
     h += '<p class="m">What has to be true: rents +' + STRAT.rent + "%, costs +" + STRAT.cost + "%, values +" + STRAT.value + "% a year; repairs as booked plus " + STRAT.repairs +
-      "% of rent; no income tax or management fees. A no-cash-out buy assumes the appraisal comes in; a low one leaves cash in the house. Sam's loan interest is a cost here (it's paid to Sam, on top). Owner loans and bank loans are paid down by what frees the most monthly payment per dollar. Future dollars unless noted. Not financial advice.</p>";
+      "% of rent; each home we add costs " + money(STRAT.riskPer) + "/yr in risk and hassle, " + STRAT.riskClimb + "% worse per home; no income tax or management fees. A no-cash-out buy assumes the appraisal comes in; a low one leaves cash in the house. Sam's loan interest is a cost here (it's paid to Sam, on top). Owner loans and bank loans are paid down by what frees the most monthly payment per dollar. Future dollars unless noted. Not financial advice.</p>";
     return h;
   }
   // Free cash a year, this plan against coasting, to 60. Plain SVG, colors from the page's tokens.
@@ -3157,13 +3158,14 @@
       '<div class="sc-bar"><span class="seg" role="group" aria-label="Show">' + SC_METRICS.map(function (m) { return seg("data-sc-metric", m[0], m[1], SC.metric === m[0]); }).join("") + "</span>" +
       '<span class="seg" role="group" aria-label="Dollars">' + seg("data-sc-real", "1", "Today's $", SC.real) + seg("data-sc-real", "0", "Future $", !SC.real) + "</span></div>" +
       '<p class="sc-read" id="scRead"></p><div class="sc-plot" id="scPlot"></div>' +
-      '<div class="sc-cards" id="scCards">' + SC.list.map(scCard).join("") + "</div>" +
+      '<div class="sc-cards" id="scCards">' + SC.list.map(scCard).join("") + "</div>" + '<div class="sc-sweet" id="scSweet"></div>' +
       '<p class="m">Equity is what the homes are worth minus every loan (Sam\'s too), plus cash. "Each of us / mo" is the Fund\'s cash flow after loan payments, split two ways; while we take nothing out it stays in the business. <button type="button" class="act" data-sc-reset>Reset scenarios</button></p></section>';
   }
   function scDraw() {
     var box = $("scPlot"); if (!box || !STRAT_FIN) return;
     var T = F.RULES.TARGET_YEAR, runs = SC.list.map(function (c) { return c.on ? scRun(c) : null; });
     var first = runs.filter(Boolean)[0];
+    scSweet();
     // Cards: each scenario's number at the year being read, and a one-line summary at 50.
     var yr = SC_YEAR || T;
     SC.list.forEach(function (c, i) {
@@ -3197,6 +3199,36 @@
     var label = SC_METRICS.filter(function (m) { return m[0] === SC.metric; })[0][1];
     box.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" tabindex="0" role="img" aria-label="' + label + ' by year for each scenario. Use the arrow keys to read a year.">' + g + "</svg>";
     $("scRead").innerHTML = "<b>" + (yr === T ? yr + " (Sam turns 50)" : yr) + "</b> · " + label + (SC.real ? " in today's dollars" : "");
+  }
+  // Sweet spot: the same no-cash-out house bought 0, 1, 2… times (one a year, then stop), each of us at 50 after the
+  // risk and hassle of every added home. Income climbs with homes; risk climbs faster; the top bar is where they cross.
+  function scSweet() {
+    var box = $("scSweet"); if (!box) return;
+    var s = stratInput(STRAT_FIN); if (!s) { box.innerHTML = ""; return; }
+    var c = SC.list.filter(function (x) { return x.type === "ncoop"; })[0] || { price: STRAT.buyPrice, rent: STRAT.buyRent, flip: 0 };
+    var T = F.RULES.TARGET_YEAR, keep = STRAT.payFrom > 0 ? STRAT.payFrom - 1 : 0, d = Math.pow(1.03, T - s.year);
+    var x = Object.assign({}, s, { flip: c.flip || 0, buy: Object.assign({}, s.buy, { price: c.price, rent: c.rent, valuePct: 1 }), ncoop: Object.assign({}, s.ncoop, { perYear: 1 }) });
+    var bars = [];
+    for (var n = 0; n <= 12; n++) {
+      var r = F.strategy(x, { grow: "ncoop", until: T, keepUntil: keep, draw: STRAT.draw, maxHomes: n }, T);
+      bars.push({ n: r.at.homesBought, v: r.at.freeCash / 24 / d, risk: r.at.risk / 24 / d });
+    }
+    bars = bars.filter(function (b, i) { return i === 0 || b.n !== bars[i - 1].n; }); // pace or cash can cap how many fit before 50
+    var best = bars.reduce(function (a, b) { return b.v > a.v + 1 ? b : a; }, bars[0]);
+    var max = Math.max.apply(null, bars.map(function (b) { return b.v; }).concat([1])), min = Math.min(0, Math.min.apply(null, bars.map(function (b) { return b.v; })));
+    var W = Math.max(300, box.clientWidth || 640), H = 170, L = 8, B = 22, bw = (W - L * 2) / bars.length;
+    var Y = function (v) { return 18 + (H - B - 18) * (max - v) / (max - min || 1); };
+    var g = bars.map(function (b, i) {
+      var x0 = L + i * bw + bw * 0.15, w = bw * 0.7, y = Y(Math.max(0, b.v)), h = Math.abs(Y(b.v) - Y(0));
+      return '<rect class="' + (b === best ? "best" : "") + '" x="' + x0.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + Math.max(1, h).toFixed(1) + '" rx="3"><title>' + b.n + " more homes: " + money(Math.round(b.v)) + "/mo each at 50 after " + money(Math.round(b.risk)) + "/mo each of risk and hassle</title></rect>" +
+        (b === best || (W >= 480 && (i === 0 || i === bars.length - 1)) ? '<text x="' + (x0 + w / 2).toFixed(1) + '" y="' + (y - 5).toFixed(1) + '" text-anchor="middle"' + (b === best ? ' class="best-l"' : "") + ">" + short(b.v) + "</text>" : "") +
+        '<text x="' + (x0 + w / 2).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + b.n + "</text>";
+    }).join("");
+    var last = bars[bars.length - 1];
+    box.innerHTML = '<h3>Sweet spot: how many more homes?</h3><p class="m">The no-cash-out house from scenario ' + (SC.list.indexOf(c) >= 0 ? "ABCD"[SC.list.indexOf(c)] : "settings") + " (" + money(c.price) + ", " + money(c.rent) + "/mo), bought one a year and then we stop. Each bar is each of us a month at 50 in today's dollars, after " + money(STRAT.riskPer) + "/yr of risk and hassle per added home, " + STRAT.riskClimb + "% worse with each one (set under <i>Change the assumptions</i>).</p>" +
+      '<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Each of us at 50 by homes added; best at ' + best.n + '">' + g + "</svg>" +
+      '<p class="sc-sweet-say"><b>' + (best.n === 0 ? "No more homes" : best.n + " more home" + (best.n === 1 ? "" : "s")) + "</b> is the sweet spot: " + money(Math.round(best.v)) + "/mo each at 50" +
+      (best.n < last.n ? ". Past that, each home adds more risk and hassle than income." : best.n === last.n ? ". More still pays at these risk settings; raise the risk if that feels wrong." : "") + "</p>";
   }
   function $q(sel) { return document.querySelector(sel); }
   function scYearAt(e) {
