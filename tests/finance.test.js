@@ -191,7 +191,16 @@ assert.ok(F.strategy(S0, { grow: "paydown", until: 2045, keepUntil: 2045 }, 2046
 // Risk per added home: nothing for today's homes; with 2 added at $1,000 and 10% climb, $2,200 a year comes out.
 const rk = Object.assign({}, S0, { cash: 50000, buy: Object.assign({}, F.RULES.BUY, { price: 100000, rent: 1200 }), ncoop: { ltv: 0.75, bridge: 0.3, perYear: 1 }, risk: { perHome: 1000, climb: 0.1 } });
 const rkr = F.strategy(rk, { grow: "ncoop", until: 2030 }, 2030), rk0 = F.strategy(Object.assign({}, rk, { risk: null }), { grow: "ncoop", until: 2030 }, 2030);
-assert.ok(rkr.years[0].risk === 0 && Math.abs(rkr.years[2].risk - 2200) < 1e-6 && Math.abs(rk0.years[2].freeCash - rkr.years[2].freeCash - 2200) < 1e-6);
+// Portfolio risk, no homes today: 2 added at $1,000 and 10% climb per added home cost 2 × 1,000 × 1.2 = $2,400.
+assert.ok(rkr.years[0].risk === 0 && Math.abs(rkr.years[2].risk - 2400) < 1e-6 && Math.abs(rk0.years[2].freeCash - rkr.years[2].freeCash - 2400) < 1e-6);
+// With 10 homes today, they carry it too, and adding one raises it for all: 11 × 1,000 × 1.1.
+const rk10 = F.strategy(Object.assign({}, rk, { risk: { perHome: 1000, climb: 0.1, homes0: 10 } }), { grow: "ncoop", until: 2030 }, 2030);
+assert.ok(Math.abs(rk10.years[0].risk - 10000) < 1e-6 && Math.abs(rk10.years[1].risk - 12100) < 1e-6);
+// Project risk: 50% × $10k stays in (loan $5k smaller) and 10% × $20k is lost; cash drops by $7k on the buy.
+const pj = function (p) { return F.strategy(Object.assign({}, rk, { risk: null, project: p }), { grow: "ncoop", until: 2027 }, 2027); };
+const pj0 = pj(null), pj1 = pj({ overPct: 0.5, overAmt: 10000, theftPct: 0.1, theftAmt: 20000 });
+const home = function (r) { return r.loans.filter(function (l) { return l.bought; })[0]; };
+assert.ok(Math.abs(pj1.years[0].ev.project - 7000) < 1e-6 && Math.abs(home(pj0).start - home(pj1).start - 5000) < 1e-6);
 // maxHomes stops buying.
 assert.strictEqual(F.strategy(rk, { grow: "ncoop", until: 2030, maxHomes: 2 }, 2030).at.homesBought, 2);
 // Vacancy cuts a bought home's rent.
