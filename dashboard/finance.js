@@ -25,6 +25,9 @@
     // No cash out of pocket: buy under value, rehab, refi at 75% of the appraisal so the new loan
     // repays everything we put in. `bridge` (of value) is cash we front for purchase + rehab until the refi; it comes back.
     NCOOP: { ltv: 0.75, bridge: 0.3, perYear: 0.5 },
+    // Risk and hassle of each home we add (Jack's point): a year's expected cost of big problems (eviction, a roof, a
+    // lawsuit) plus our time, in today's dollars. Each added home makes it `climb` worse for every added home.
+    RISK: { perHome: 2500, climb: 0.1 },
   };
 
   function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
@@ -263,10 +266,13 @@
    *   A bought home's price, rent and costs grow with the rest from the year it's bought.
    *   A loan with no payment is interest-only (the owner loans) until paid off by hand.
    *   flip: profit a year from flips, added to cash every year (0 = no flips).
+   *   risk: { perHome, climb } for every home bought here: n added homes cost n × perHome × (1 + climb × (n − 1)) a
+   *     year (grown with costs), taken out of free cash. Homes we own today aren't charged; this is the cost of scaling.
    *   ncoop: { ltv, bridge, perYear } for "ncoop" buys: a home worth buy.price bought and rehabbed for ltv of its value,
    *     refinanced at ltv so no cash stays in. Needs bridge × price on hand to start one; perYear can be 0.5 (one every 2 years).
    * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown" | "ncoop", until (last year of reinvesting), buyUntil (hybrid),
-   *         draw (paid to the owners each year before reinvesting), keepUntil (no payouts through this year: cash is held) }
+   *         draw (paid to the owners each year before reinvesting), keepUntil (no payouts through this year: cash is held),
+   *         maxHomes (stop buying after this many) }
    *   While reinvesting, each year's free cash goes to the plan; after `until` it's all paid out to the owners.
    *   "ncoop" buys at its pace and puts cash above the bridge on the loans (pay-down rules below).
    *   Pay-down goes to the loan that frees the most monthly payment per dollar (payment ÷ balance), so cash flow rises
@@ -300,7 +306,8 @@
         l.balance -= pay - int; ds += pay;
         if (l.balance < 0.01) l.balance = 0;
       });
-      var free = noi - ds, paid = 0, mode = y > (plan.until || 0) ? "none"
+      var Rk = s.risk || { perHome: 0, climb: 0 }, risk = bought ? bought * Rk.perHome * (1 + Rk.climb * (bought - 1)) * Math.pow(1 + s.costGrowth, y - s.year) : 0;
+      var free = noi - ds - risk, paid = 0, mode = y > (plan.until || 0) ? "none"
         : plan.grow === "buy-then-paydown" ? (y <= (plan.buyUntil || 0) ? "buy" : "paydown") : plan.grow || "none";
       cash += free + (s.flip || 0);
       // A set yearly draw for the owners comes out first, even while reinvesting.
@@ -308,14 +315,14 @@
       if (mode === "buy") {
         var price = B.price * Math.pow(1 + s.appreciation, y - s.year), rent = B.rent * Math.pow(1 + s.rentGrowth, y - s.year);
         var need = price * B.cashPct;
-        while (need > 0 && cash >= need) {
+        while (need > 0 && cash >= need && !(bought >= plan.maxHomes)) {
           cash -= need; bought++; ev.buys++;
           addHome(y, price * B.loanPct, price * (B.valuePct || 1), rent);
         }
       } else if (mode === "ncoop") {
         var worth = B.price * Math.pow(1 + s.appreciation, y - s.year), bridge = worth * N.bridge;
         credit += N.perYear;
-        while (credit >= 1 && cash >= bridge) { credit--; bought++; ev.buys++; addHome(y, worth * N.ltv, worth, B.rent * Math.pow(1 + s.rentGrowth, y - s.year)); }
+        while (credit >= 1 && cash >= bridge && !(bought >= plan.maxHomes)) { credit--; bought++; ev.buys++; addHome(y, worth * N.ltv, worth, B.rent * Math.pow(1 + s.rentGrowth, y - s.year)); }
         payDown(ev, bridge);
       } else if (mode === "paydown") {
         payDown(ev, 0);
@@ -323,7 +330,7 @@
       } else if (mode === "none" && cash > 0 && !(plan.keepUntil >= y)) { paid += cash; cash = 0; } // while we take nothing out, it piles up in the bank
       loans.forEach(function (l) { if (l.balance <= 0 && l.off == null) { l.off = y; ev.off.push(l.name); } });
       var debt = loans.reduce(function (a, l) { return a + l.balance; }, 0);
-      out.push({ year: y, mode: mode, income: income, noi: noi, debtService: ds, freeCash: free, paidOut: paid, debt: debt, value: value, held: cash,
+      out.push({ year: y, mode: mode, income: income, noi: noi, debtService: ds, risk: risk, freeCash: free, paidOut: paid, debt: debt, value: value, held: cash,
         equity: value - debt + Math.max(0, cash), homesBought: bought, loansLeft: loans.filter(function (l) { return l.balance > 0; }).length, ev: ev });
       income *= 1 + s.rentGrowth; opex *= 1 + s.costGrowth; value *= 1 + s.appreciation;
     }
