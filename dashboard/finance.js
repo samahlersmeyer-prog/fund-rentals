@@ -347,6 +347,7 @@
           cash -= need + overrun + stolen; bought++; ev.buys++; ev.project = (ev.project || 0) + overrun + stolen;
           addHome(y, price * B.loanPct, price * (B.valuePct || 1), rent);
         }
+        if (bought >= plan.maxHomes) payDown(ev, 0); // done buying: cash goes on the loans, like "ncoop" does past its buys
       } else if (mode === "ncoop") {
         var worth = B.price * Math.pow(1 + s.appreciation, y - s.year), bridge = worth * N.bridge;
         credit += N.perYear;

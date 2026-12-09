@@ -203,6 +203,10 @@ const home = function (r) { return r.loans.filter(function (l) { return l.bought
 assert.ok(Math.abs(pj1.years[0].ev.project - 7000) < 1e-6 && Math.abs(home(pj0).start - home(pj1).start - 5000) < 1e-6);
 // maxHomes stops buying.
 assert.strictEqual(F.strategy(rk, { grow: "ncoop", until: 2030, maxHomes: 2 }, 2030).at.homesBought, 2);
+// 25% down stops at maxHomes too, and the cash it would have bought with goes on the loans instead of sitting.
+const cap1 = F.strategy(Object.assign({}, rk, { risk: null, cash: 500000 }), { grow: "buy", until: 2030, keepUntil: 2030, maxHomes: 1 }, 2030);
+assert.strictEqual(cap1.at.homesBought, 1);
+assert.ok(cap1.years[0].ev.extra.length > 0);
 // Vacancy cuts a bought home's rent.
 const vac = function (v) { return F.strategy(Object.assign({}, rk, { risk: null, vacancy: v }), { grow: "ncoop", until: 2030 }, 2030).years[0].income; };
 assert.ok(Math.abs(vac(0) - vac(0.1) - 1200 * 12 * 0.1) < 1e-6);
