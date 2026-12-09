@@ -266,7 +266,7 @@
    *   ncoop: { ltv, bridge, perYear } for "ncoop" buys: a home worth buy.price bought and rehabbed for ltv of its value,
    *     refinanced at ltv so no cash stays in. Needs bridge × price on hand to start one; perYear can be 0.5 (one every 2 years).
    * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown" | "ncoop", until (last year of reinvesting), buyUntil (hybrid),
-   *         draw (paid to the owners each year before reinvesting) }
+   *         draw (paid to the owners each year before reinvesting), keepUntil (no payouts through this year: cash is held) }
    *   While reinvesting, each year's free cash goes to the plan; after `until` it's all paid out to the owners.
    *   "ncoop" buys at its pace and puts cash above the bridge on the loans (pay-down rules below).
    *   Pay-down goes to the loan that frees the most monthly payment per dollar (payment ÷ balance), so cash flow rises
@@ -319,7 +319,7 @@
         payDown(ev, bridge);
       } else if (mode === "paydown") {
         payDown(ev, 0);
-        if (cash > 0) { paid += cash; cash = 0; } // nothing left to pay off
+        if (cash > 0 && !(plan.keepUntil >= y)) { paid += cash; cash = 0; } // nothing left to pay off; held instead while we take nothing out
       } else if (mode === "none" && cash > 0) { paid += cash; cash = 0; }
       loans.forEach(function (l) { if (l.balance <= 0 && l.off == null) { l.off = y; ev.off.push(l.name); } });
       var debt = loans.reduce(function (a, l) { return a + l.balance; }, 0);
@@ -337,23 +337,27 @@
    * goal: "income" (most a year at T), "cash" (most paid out by T + 10), "equity" (most equity at T) or "target":
    *   reach `target` (free cash a year at T, future dollars), and among plans that do, pay out the most before T.
    *   Plans that miss rank below every plan that hits, by how close they get.
-   * Returns the plans best first: { plan, r, atT, outT, out10, debtFree, hits, score }.
+   * payFrom: the first year we may pay ourselves out of free cash (draw aside). A plan that starts paying out sooner is
+   *   marked `early` and ranks after every plan that doesn't; it stays in the list for comparison. 0 = any year.
+   * Returns the plans best first: { plan, r, atT, outT, out10, debtFree, hits, early, score }.
    */
-  function plans(s, T, goal, draw, target) {
+  function plans(s, T, goal, draw, target, payFrom) {
     var list = [{ grow: "none" }], y0 = s.year;
     for (var y = y0; y <= T; y++) list.push({ grow: "paydown", until: y });
     for (var b = y0; b < T; b++) list.push({ grow: "buy-then-paydown", until: T, buyUntil: b });
     for (var u = y0 + 2; u <= T; u++) list.push({ grow: "buy", until: u }, { grow: "ncoop", until: u });
     return list.map(function (p) {
       p.draw = draw || 0;
+      if (payFrom > 0) p.keepUntil = payFrom - 1;
       var r = strategy(s, p, T + 10), at = function (yr) { return r.years.filter(function (x) { return x.year === yr; })[0]; };
       var by = function (yr) { return r.years.reduce(function (a, x) { return a + (x.year <= yr ? x.paidOut : 0); }, 0); };
       var free = r.years.filter(function (x) { return x.debt < 1; })[0];
       var o = { plan: p, r: r, atT: at(T), outT: by(T), out10: by(T + 10), debtFree: free ? free.year : null };
       o.hits = target > 0 && o.atT.freeCash >= target;
+      o.early = payFrom > 0 && (p.grow === "none" ? payFrom > y0 : p.until < payFrom - 1);
       o.score = goal === "cash" ? o.out10 : goal === "equity" ? o.atT.equity : goal === "target" ? (o.hits ? 1e12 + o.outT : o.atT.freeCash) : o.atT.freeCash;
       return o;
-    }).sort(function (a, b) { return b.score - a.score; });
+    }).sort(function (a, b) { return (a.early - b.early) || (b.score - a.score) || (b.atT.freeCash - a.atT.freeCash); });
   }
 
   var api = { RULES: RULES, strategy: strategy, plans: plans, payPower: payPower, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
