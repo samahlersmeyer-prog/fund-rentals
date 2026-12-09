@@ -194,4 +194,7 @@ const rkr = F.strategy(rk, { grow: "ncoop", until: 2030 }, 2030), rk0 = F.strate
 assert.ok(rkr.years[0].risk === 0 && Math.abs(rkr.years[2].risk - 2200) < 1e-6 && Math.abs(rk0.years[2].freeCash - rkr.years[2].freeCash - 2200) < 1e-6);
 // maxHomes stops buying.
 assert.strictEqual(F.strategy(rk, { grow: "ncoop", until: 2030, maxHomes: 2 }, 2030).at.homesBought, 2);
+// Vacancy cuts a bought home's rent.
+const vac = function (v) { return F.strategy(Object.assign({}, rk, { risk: null, vacancy: v }), { grow: "ncoop", until: 2030 }, 2030).years[0].income; };
+assert.ok(Math.abs(vac(0) - vac(0.1) - 1200 * 12 * 0.1) < 1e-6);
 console.log("finance tests: all passed");

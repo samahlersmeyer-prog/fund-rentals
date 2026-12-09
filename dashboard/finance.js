@@ -266,6 +266,7 @@
    *   A bought home's price, rent and costs grow with the rest from the year it's bought.
    *   A loan with no payment is interest-only (the owner loans) until paid off by hand.
    *   flip: profit a year from flips, added to cash every year (0 = no flips).
+   *   vacancy: share of a bought home's rent lost to empty months and turnover (today's homes come in with it applied).
    *   risk: { perHome, climb } for every home bought here: n added homes cost n × perHome × (1 + climb × (n − 1)) a
    *     year (grown with costs), taken out of free cash. Homes we own today aren't charged; this is the cost of scaling.
    *   ncoop: { ltv, bridge, perYear } for "ncoop" buys: a home worth buy.price bought and rehabbed for ltv of its value,
@@ -287,7 +288,7 @@
     var addHome = function (y, loan, price, rent) {
       loans.push({ name: "Home bought " + y, start: loan, balance: loan, rate: B.rate, payment: pmt(loan, B.rate, B.years * 12), io: false, off: null, bought: y });
       // Bought at year end: its first rent lands next year, after this year's growth step below.
-      income += rent * 12 / (1 + s.rentGrowth); opex += rent * 12 * B.opexPct / (1 + s.costGrowth); value += price / (1 + s.appreciation);
+      income += rent * 12 * (1 - (s.vacancy || 0)) / (1 + s.rentGrowth); opex += rent * 12 * B.opexPct / (1 + s.costGrowth); value += price / (1 + s.appreciation);
     };
     var payDown = function (ev, keep) {
       loans.filter(function (l) { return l.balance > 0; })
