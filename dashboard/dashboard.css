@@ -1001,7 +1001,7 @@ table.heat td.m { white-space: normal; min-width: 120px; }
 .pl-ctl { margin-top: 14px; }
 tr.kept td { opacity: .55; }
 .neg-t { color: var(--neg); font-weight: 600; } .pos-t { color: var(--pos); }
-.ck-v { font-weight: 700; margin: 6px 0 10px; } .ck-v.pos { color: var(--pos); } .ck-v.neg { color: var(--neg); }
+.ck-v { font-weight: 700; margin: 6px 0 10px; } .ck-down { margin: 12px 0 0; } .ck-v.pos { color: var(--pos); } .ck-v.neg { color: var(--neg); }
 details.adv { margin-top: 8px; }
 details.adv > summary { cursor: pointer; list-style: none; font: 700 16px var(--sans); padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); margin-bottom: 12px; min-height: 48px; }
 details.adv > summary::-webkit-details-marker { display: none; }
