@@ -3274,15 +3274,32 @@
   window.addEventListener("resize", scQueue);
 
   // Every home ranked, a heat map like the Favor Index: darker green is better within each column; red is losing money.
+  // Total return on equity = cash flow + principal paid down + appreciation, over the equity sitting in the home.
+  function heatRoe(x) {
+    if (x.cashFlow == null || !(x.equity > 0) || x.value == null) return null;
+    var prin = x.payment && x.balance > 0 && x.rate != null ? Math.max(0, x.payment * 12 - x.balance * x.rate) : 0;
+    return (x.cashFlow + prin + x.value * F.RULES.MARKET_GROWTH) / x.equity;
+  }
   var HEAT_COLS = [
-    ["cf", "Cash flow / yr", function (x) { return x.cashFlow; }, money, 1], ["cap", "Cap rate", function (x) { return x.cap; }, pct1, 1],
-    ["dscr", "Debt coverage", function (x) { return x.dscr; }, x2, 1], ["eq", "Equity", function (x) { return x.ltv == null ? null : 1 - x.ltv; }, pct1, 1],
-    ["rate", "Loan rate", function (x) { return x.balance > 0 ? x.rate : 0; }, pct1, -1], ["yield", "Rent ÷ value", function (x) { return x.income != null && x.value ? x.income / x.value : null; }, pct1, 1],
+    ["cf", "Cash flow / yr", function (x) { return x.cashFlow; }, money, 1], ["dscr", "Debt coverage", function (x) { return x.dscr; }, x2, 1],
+    ["roe", "Return on equity", heatRoe, pct1, 1], ["cap", "Cap rate", function (x) { return x.cap; }, pct1, 1],
+    ["yield", "Rent ÷ value", function (x) { return x.income != null && x.value ? x.income / x.value : null; }, pct1, 1],
+    ["eq", "Equity", function (x) { return x.ltv == null ? null : 1 - x.ltv; }, pct1, 1], ["rate", "Loan rate", function (x) { return x.balance > 0 ? x.rate : 0; }, pct1, -1],
   ];
+  // How much each column counts in Overall. "Expert mix" follows the usual investor order: cash flow and the bank's
+  // safety margin first, then how hard the equity is working, then the property's own yield; equity cushion and rate last.
+  var HEAT_PRESETS = {
+    expert: ["Expert mix", { cf: 25, dscr: 20, roe: 20, cap: 15, yield: 10, eq: 5, rate: 5 }],
+    cash: ["Cash flow first", { cf: 40, dscr: 30, roe: 0, cap: 15, yield: 15, eq: 0, rate: 0 }],
+    wealth: ["Wealth first", { cf: 15, dscr: 0, roe: 40, cap: 15, yield: 0, eq: 20, rate: 10 }],
+    even: ["Even", { cf: 10, dscr: 10, roe: 10, cap: 10, yield: 10, eq: 10, rate: 10 }],
+  };
+  function heatW() { return STRAT.hw || HEAT_PRESETS[STRAT.hpreset || "expert"][1]; }
   function houseHeat() {
     var FIN = STRAT_FIN; if (!FIN) return "";
     var homes = FIN.R.homes.filter(function (x) { return x.inPnl; });
     if (homes.length < 2) return "";
+    var W = heatW(), wsum = HEAT_COLS.reduce(function (a, c) { return a + (W[c[0]] || 0); }, 0) || 1;
     var pct = {}; // percentile of each home in each column, 0 worst … 1 best
     HEAT_COLS.forEach(function (c) {
       var vals = homes.map(function (x) { var v = c[2](x); return v == null ? null : v * c[4]; }).filter(function (v) { return v != null; }).sort(function (a, b) { return a - b; });
@@ -3290,24 +3307,46 @@
     });
     var order = {}; if (STRAT_RUN) STRAT_RUN.r.loans.filter(function (l) { return l.off; }).sort(function (a, b) { return a.off - b.off; }).forEach(function (l, i) { order[l.name] = { n: i + 1, year: l.off }; });
     var rows = homes.map(function (x) {
-      var ps = HEAT_COLS.map(function (c) { return pct[c[0]](x); }).filter(function (v) { return v != null; });
-      return { x: x, score: ps.length ? ps.reduce(function (a, b) { return a + b; }, 0) / ps.length : 0 };
+      var tw = 0, t = 0, weak = [];
+      HEAT_COLS.forEach(function (c) { var p = pct[c[0]](x), w = W[c[0]] || 0; if (p == null || !w) return; t += p * w; tw += w; if (p < 0.3) weak.push([w, c[1].replace(" / yr", "")]); });
+      if (x.cashFlow != null && x.cashFlow < 0) weak.unshift([999, "losing money"]);
+      return { x: x, score: tw ? t / tw : 0, weak: weak.sort(function (a, b) { return b[0] - a[0]; }).slice(0, 2).map(function (w) { return w[1].toLowerCase(); }) };
     });
-    var sk = STRAT.hsort, col = HEAT_COLS.filter(function (c) { return c[0] === sk; })[0];
+    var sk = STRAT.hsort || "score", col = HEAT_COLS.filter(function (c) { return c[0] === sk; })[0];
     rows.sort(function (a, b) { return col ? ((col[2](b.x) == null ? -1e9 : col[2](b.x) * col[4]) - (col[2](a.x) == null ? -1e9 : col[2](a.x) * col[4])) : b.score - a.score; });
     var tone = function (p) { return p == null ? "hmunset" : p < 0.2 ? "hm0" : p < 0.45 ? "hm1" : p < 0.7 ? "hm2" : p < 0.88 ? "hm3" : "hm4"; };
-    var th = function (k, l) { return '<th class="' + (sk === k ? "sorted" : "") + '"><button type="button" data-heat-sort="' + k + '">' + l + "</button></th>"; };
-    return '<section class="card grow"><h2>House rankings</h2><p class="sub">Every home side by side. Each column is shaded against the other homes: darker green is better, red is losing money. Tap a column to sort.</p>' +
-      '<div class="tbl-wrap"><table class="heat"><thead><tr><th>#</th><th></th>' + HEAT_COLS.map(function (c) { return th(c[0], c[1]); }).join("") + th("score", "Overall") + "<th>In the plan</th></tr></thead><tbody>" +
+    var th = function (k, l, w) { return '<th class="' + (sk === k ? "sorted" : "") + (w === 0 ? " off" : "") + '"><button type="button" data-heat-sort="' + k + '">' + l + (w != null ? '<span class="hw">' + Math.round(w / wsum * 100) + "%</span>" : "") + "</button></th>"; };
+    var preset = STRAT.hw ? "" : (STRAT.hpreset || "expert");
+    var seg = '<span class="seg" role="group" aria-label="Rank by">' + Object.keys(HEAT_PRESETS).map(function (k) { return '<button type="button" data-heat-preset="' + k + '" aria-pressed="' + (preset === k) + '">' + HEAT_PRESETS[k][0] + "</button>"; }).join("") + "</span>";
+    var sliders = HEAT_COLS.map(function (c) { return '<label class="st-in"><span>' + c[1] + ' <b data-heat-wout="' + c[0] + '">' + (W[c[0]] || 0) + '</b></span><input type="range" min="0" max="40" step="5" value="' + (W[c[0]] || 0) + '" data-heat-w="' + c[0] + '"></label>'; }).join("");
+    return '<section class="card grow"><h2>House rankings</h2><p class="sub">Every home side by side. Each column is shaded against our other homes, so the bottom home is the weakest <i>of ours</i>, not necessarily a bad one. Overall weighs the columns by what matters most; pick a mix or set your own. Tap a column to sort by it.</p>' +
+      '<div class="hm-bar">' + seg + (STRAT.hw ? ' <span class="m">Custom mix</span>' : "") + "</div>" +
+      '<details class="st-ctl hm-w"' + (STRAT.hwOpen ? " open" : "") + ' data-heat-open><summary>Adjust what matters</summary><div class="st-grid">' + sliders + '</div><p class="m">Weights are relative: the % under each column is its share of Overall. Return on equity counts cash flow, principal paid down and ' + Math.round(F.RULES.MARKET_GROWTH * 100) + "% a year of appreciation, over the equity in the home.</p></details>" +
+      '<div class="tbl-wrap"><table class="heat"><thead><tr><th>#</th><th></th>' + HEAT_COLS.map(function (c) { return th(c[0], c[1], W[c[0]] || 0); }).join("") + th("score", "Overall") + "<th>Holding it back</th><th>In the plan</th></tr></thead><tbody>" +
       rows.map(function (r, i) {
         var o = order[r.x.name];
         return '<tr><td class="rk">' + (i + 1) + '</td><td class="name">' + esc(r.x.name) + "</td>" + HEAT_COLS.map(function (c) {
           var v = c[2](r.x), p = pct[c[0]](r.x), cls = c[0] === "cf" && v < 0 ? "hmneg" : tone(p);
-          return '<td class="cell ' + cls + '">' + (v == null ? "—" : c[3](v)) + "</td>";
-        }).join("") + '<td class="cell ' + tone(r.score) + '">' + Math.round(r.score * 100) + "</td><td class=\"m\">" + (r.x.balance > 0 ? (o ? "Paid off " + o.year : "Still owed at 60") : "No loan") + "</td></tr>";
+          return '<td class="cell ' + cls + ((W[c[0]] || 0) === 0 ? " off" : "") + '">' + (v == null ? "—" : c[3](v)) + "</td>";
+        }).join("") + '<td class="cell ' + tone(r.score) + '">' + Math.round(r.score * 100) + '</td><td class="m">' + (r.weak.length ? esc(r.weak.join(", ")) : "—") + '</td><td class="m">' + (r.x.balance > 0 ? (o ? "Paid off " + o.year : "Still owed at 60") : "No loan") + "</td></tr>";
       }).join("") + "</tbody></table></div>" +
-      '<p class="hm-legend"><span class="st-sw hmneg"></span>Losing money <span class="st-sw hm0"></span>Weakest <span class="st-sw hm1"></span><span class="st-sw hm2"></span><span class="st-sw hm3"></span><span class="st-sw hm4"></span>Best · Overall is the average shading across the six columns. Cash flow uses this year\'s actual rent and costs.</p></section>';
+      '<p class="hm-legend"><span class="st-sw hmneg"></span>Losing money <span class="st-sw hm0"></span>Weakest <span class="st-sw hm1"></span><span class="st-sw hm2"></span><span class="st-sw hm3"></span><span class="st-sw hm4"></span>Best · Faded columns count 0% in Overall. Cash flow uses this year\'s actual rent and costs.</p></section>';
   }
+  function heatRedraw() { stratSave(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); }
+  document.addEventListener("input", function (e) {
+    var k = e.target.getAttribute && e.target.getAttribute("data-heat-w"); if (!k || !STRAT_FIN) return;
+    STRAT.hw = Object.assign({}, heatW()); STRAT.hw[k] = +e.target.value;
+    // Keep the slider under the finger: redraw only the table and labels, not the controls.
+    var o = document.querySelector('[data-heat-wout="' + k + '"]'); if (o) o.textContent = STRAT.hw[k];
+    var hh = $("houseHeat"), tmp = document.createElement("div"); tmp.innerHTML = houseHeat();
+    if (hh) { var a = hh.querySelector(".tbl-wrap"), b = tmp.querySelector(".tbl-wrap"); if (a && b) a.innerHTML = b.innerHTML; var s1 = hh.querySelector(".hm-bar"), s2 = tmp.querySelector(".hm-bar"); if (s1 && s2) s1.innerHTML = s2.innerHTML; }
+    stratSave();
+  });
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest && e.target.closest("[data-heat-preset]"); if (!t || !STRAT_FIN) return;
+    STRAT.hpreset = t.getAttribute("data-heat-preset"); STRAT.hw = null; STRAT.hsort = "score"; heatRedraw();
+  });
+  document.addEventListener("toggle", function (e) { if (e.target.hasAttribute && e.target.hasAttribute("data-heat-open")) { STRAT.hwOpen = e.target.open; stratSave(); } }, true);
   function stratRedraw() { stratSave(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); scDraw(); }
   document.addEventListener("input", function (e) {
     var k = e.target.getAttribute && e.target.getAttribute("data-st");
