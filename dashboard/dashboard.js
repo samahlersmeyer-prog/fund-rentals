@@ -3012,7 +3012,7 @@
   function planSay(o, T) {
     var p = o.plan, n = o.atT.homesBought, homes = n + " home" + (n === 1 ? "" : "s"), pace = STRAT.perYear >= 1 ? STRAT.perYear + " a year" : "one every " + (1 / STRAT.perYear) + " years";
     var d = p.draw > 0 ? "Take " + money(p.draw) + " a year out, and " : "";
-    var say = p.grow === "none" ? "Make the normal loan payments and pay out what's left each year"
+    var say = p.grow === "none" ? (p.keepUntil >= T ? "Coast: buy nothing, make the normal loan payments, and let the cash pile up in the bank" : "Make the normal loan payments and pay out what's left each year")
       : p.grow === "paydown" ? (d ? d + "put every other" : "Put every") + " spare dollar on the loans " + (p.until >= T ? "until 50" : "through " + p.until + ", then pay it out")
       : p.grow === "ncoop" ? (d ? d + "buy" : "Buy") + " no-cash-out homes, " + pace + ", through " + p.until + " (" + homes + "), and put spare cash on the loans" + (p.until >= T ? "" : ", then pay it out")
       : p.grow === "buy-then-paydown" ? (d ? d + "buy" : "Buy") + " homes with spare cash through " + p.buyUntil + " (" + homes + "), then put every spare dollar on the loans"
@@ -3082,7 +3082,8 @@
       (sel !== best ? '<p class="m">Best for this goal is: ' + planSay(best, T) + '. <button type="button" class="act" data-st-pick="">Show the best plan</button></p>' : "") + "</div>";
     h += '<div class="st-two"><div><h3>This year</h3><ol class="plan">' + now.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ol></div>" +
       '<div><h3>Milestones</h3><ul class="st-ms">' + ms.slice(0, 14).map(function (m) { return "<li><b>" + m[0] + "</b><span>" + m[1] + "</span><span class=\"m\">" + m[2] + "</span></li>"; }).join("") + "</ul></div></div>";
-    h += stratChart(sel, coast, s.year, T);
+    h += '<div class="st-charts">' + stratChart(sel, coast, T, "equity", "Equity: homes minus loans, plus cash") +
+      stratChart(sel, coast, T, "held", "Cash in the bank, above the reserve") + stratChart(sel, coast, T, "freeCash", "Cash flow a year, after loan payments") + "</div>";
     h += '<h3>Compare plans</h3><p class="m">Tap a plan to see it above.</p><div class="tbl-wrap"><table class="fin-t st-cmp"><thead><tr><th>Plan</th><th>A year at 50</th><th>Paid out before 50</th><th>Owed at 50</th><th>Equity at 50</th><th>Paid out by 60</th></tr></thead><tbody>' +
       cmp.map(function (o) {
         return '<tr data-st-pick="' + planId(o.plan) + '" class="' + (o === sel ? "on" : "") + '" tabindex="0"><td>' + (o === best ? '<span class="pill pos">Best</span> ' : "") + planSay(o, T) + (o.early ? ' <span class="m">(pays us out before ' + (STRAT.payFrom > T ? "50" : STRAT.payFrom) + ")</span>" : "") + "</td><td>" + money(o.atT.freeCash) + "</td><td>" + money(o.outT) +
@@ -3109,18 +3110,19 @@
     return h;
   }
   // Free cash a year, this plan against coasting, to 60. Plain SVG, colors from the page's tokens.
-  function stratChart(sel, coast, y0, T) {
-    var A = sel.r.years, C = coast.r.years, W = 640, H = 180, L = 46, B = 22;
-    var max = Math.max.apply(null, A.concat(C).map(function (x) { return x.freeCash; })) || 1, n = A.length - 1;
+  // One line per plan for a column of the yearly rows (equity, held cash or free cash), this plan against coasting, to 50.
+  function stratChart(sel, coast, T, key, title) {
+    var to50 = function (x) { return x.year <= T; }, A = sel.r.years.filter(to50), C = coast.r.years.filter(to50), W = 640, H = 180, L = 46, B = 22;
+    var max = Math.max.apply(null, A.concat(C).map(function (x) { return x[key]; })) || 1, n = A.length - 1;
     var X = function (i) { return L + (W - L - 8) * i / n; }, Y = function (v) { return H - B - (H - B - 8) * Math.max(0, v) / max; };
-    var line = function (rows) { return rows.map(function (x, i) { return (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(x.freeCash).toFixed(1); }).join(" "); };
+    var line = function (rows) { return rows.map(function (x, i) { return (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(x[key]).toFixed(1); }).join(" "); };
     var iT = A.findIndex(function (x) { return x.year === T; });
     var ticks = [0, 0.5, 1].map(function (f) { return '<text x="' + (L - 6) + '" y="' + (Y(max * f) + 4) + '" text-anchor="end">' + short(max * f) + "</text>"; }).join("");
     var yrs = A.filter(function (x, i) { return i % 4 === 0; }).map(function (x) { var i = A.indexOf(x); return '<text x="' + X(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + x.year + "</text>"; }).join("");
-    return '<figure class="st-chart"><svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Free cash a year: this plan reaches ' + money(sel.atT.freeCash) + " at 50, coasting " + money(coast.atT.freeCash) + '">' +
-      '<line class="ax" x1="' + L + '" x2="' + W + '" y1="' + Y(0) + '" y2="' + Y(0) + '"/>' + (iT >= 0 ? '<line class="t50" x1="' + X(iT) + '" x2="' + X(iT) + '" y1="8" y2="' + Y(0) + '"/><text class="t50l" x="' + (X(iT) + 4) + '" y="18">50</text>' : "") +
+    return '<figure class="st-chart"><figcaption class="st-ct">' + title + '</figcaption><svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + title + ": this plan " + money(sel.atT[key]) + " at 50, coasting " + money(coast.atT[key]) + '">' +
+      '<line class="ax" x1="' + L + '" x2="' + W + '" y1="' + Y(0) + '" y2="' + Y(0) + '"/>' + (iT >= 0 ? '<line class="t50" x1="' + X(iT) + '" x2="' + X(iT) + '" y1="8" y2="' + Y(0) + '"/><text class="t50l" x="' + (X(iT) - 4) + '" y="18" text-anchor="end">50</text>' : "") +
       '<path class="coast" d="' + line(C) + '"/><path class="sel" d="' + line(A) + '"/>' + ticks + yrs + "</svg>" +
-      '<figcaption><span class="st-sw sel"></span>This plan <span class="st-sw coast"></span>Coasting · free cash a year, to ' + (T + 10) + "</figcaption></figure>";
+      '<figcaption><span><span class="st-sw sel"></span> This plan: ' + money(sel.atT[key]) + ' at 50</span><span><span class="st-sw coast"></span> Coast (buy nothing): ' + money(coast.atT[key]) + "</span></figcaption></figure>";
   }
   // Every home ranked, a heat map like the Favor Index: darker green is better within each column; red is losing money.
   var HEAT_COLS = [

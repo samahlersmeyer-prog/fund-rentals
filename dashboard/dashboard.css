@@ -899,6 +899,8 @@ a.act[aria-disabled=true] { opacity: .5; pointer-events: none; }
 .st-ms { list-style: none; margin: 0; padding: 0; }
 .st-ms li { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .st-chart { margin: 16px 0 6px; }
+.st-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 18px; }
+.st-chart .st-ct { font-weight: 600; color: var(--ink); margin-bottom: 4px; }
 .st-chart svg { width: 100%; height: auto; display: block; font: 11px var(--sans); fill: var(--muted); }
 .st-chart path { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
 .st-chart path.sel { stroke: var(--pos); } .st-chart path.coast { stroke: var(--bar-out); stroke-dasharray: 5 4; }

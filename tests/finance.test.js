@@ -183,7 +183,9 @@ assert.ok(TG.filter(function (p) { return p.hits; }).every(function (p, i, a) { 
 // Pay-out start: with nothing paid out before 2041, every plan that pays us sooner ranks after every plan that doesn't.
 const RV = F.plans(S0, 2040, "income", 0, 0, 2041), firstEarly = RV.findIndex(function (p) { return p.early; });
 assert.ok(!RV[0].early && RV[0].plan.until >= 2040 && RV.slice(firstEarly).every(function (p) { return p.early; }));
-assert.ok(RV.filter(function (p) { return p.plan.grow === "none"; })[0].early);
+// Coasting while we take nothing out: no buys, normal payments, cash piles up (and counts in equity).
+const CO = RV.filter(function (p) { return p.plan.grow === "none"; })[0];
+assert.ok(!CO.early && CO.outT === 0 && CO.atT.held > 0 && CO.r.years.every(function (y, i, a) { return i === 0 || y.held >= a[i - 1].held || y.year > 2040; }));
 // keepUntil: a pay-down plan that clears its debt holds the cash instead of paying it out.
 assert.ok(F.strategy(S0, { grow: "paydown", until: 2045, keepUntil: 2045 }, 2046).years.filter(function (y) { return y.year <= 2045; }).every(function (y) { return y.paidOut === 0; }));
 console.log("finance tests: all passed");
