@@ -2978,6 +2978,8 @@
       (O.fromSheet ? "Rents to market uses the Market rent column on Owner Properties." : "Rents to market uses the slider until Market rent is filled in on Owner Properties.") + "</p></details>";
     return h;
   }
+  // A loan's name with its rate, unless the name already says it ("Loans from Sam (8.75%)").
+  function loanName(l) { return esc(l.name) + (/%/.test(l.name) ? "" : " (" + pct1(l.rate) + ")"); }
   function planCard(FIN, units) {
     var s = stratInput(FIN), st = STRAT;
     var ctl = function (k) { var c = STRAT_IN.filter(function (x) { return x[0] === k; })[0]; return '<label class="st-in"><span>' + c[1] + ' <b data-st-out="' + k + '">' + stratFmt(c, st[k]) + '</b></span><input type="range" data-st="' + k + '" min="' + c[2] + '" max="' + c[3] + '" step="' + c[4] + '" value="' + st[k] + '"></label>'; };
@@ -2993,7 +2995,7 @@
     var noMkt = planRents(FIN).every(function (r) { return r.market == null; });
     var free = Math.max(0, FIN.res.free || 0);
     h += '<section class="card grow"><h2>2. What we do this year</h2><ol class="plan">' +
-      "<li><b>Sweep spare cash to " + (target ? esc(target.name) + " (" + pct1(target.rate) + ")" : "the highest-rate loan") + ".</b> " + (free ? money(free) + " is above the reserve today; send it, then each month's profit." : "Refill the reserve first, then each month's profit.") + "</li>" +
+      "<li><b>Sweep spare cash to " + (target ? loanName(target) : "the highest-rate loan") + ".</b> " + (free ? money(free) + " is above the reserve today; send it, then each month's profit." : "Refill the reserve first, then each month's profit.") + "</li>" +
       "<li><b>Raise rents to market at renewal.</b> " + (noMkt ? "Fill in Market rent for each home on Owner Properties (Zillow rent estimate or current listings) so this list can rank them." : rents.length ? rents.slice(0, 3).map(function (r) { return esc(r.name) + " +" + money(r.gap) + (r.ends ? (r.ends === "0000" ? " (month-to-month)" : " (" + fmtDate(parseDate(r.ends)) + ")") : ""); }).join(", ") + "." : "Every home is at or above market.") + "</li>" +
       "<li><b>Buy, fix, refi only when the checker below passes.</b> No flips unless it's $30k+ after every carrying cost.</li></ol></section>";
     // Payoff queue and rent vs market go under Dig in.
@@ -3029,7 +3031,7 @@
     var dDown = st.ckAllIn * B.cashPct, dFlow = noi / 12 - F.pmt(st.ckAllIn * B.loanPct, rate, n), dCoc = dFlow * 12 / dDown;
     var s0 = FIN && stratInput(FIN), topL = s0 && s0.loans.filter(function (l) { return !(st.keepOwner && !l.payment); }).sort(function (a, b) { return b.rate - a.rate; })[0];
     var dSay = "<b>With 25% down instead:</b> " + money(dDown) + " in, " + (dFlow < 0 ? "loses " + money(-dFlow) : money(dFlow)) + "/mo (" + pct1(dCoc) + " a year on the cash)" +
-      (topL ? (dCoc > topL.rate ? ". <b class=\"pos-t\">Beats</b> " : ". <b class=\"neg-t\">Worse than</b> ") + "paying down " + esc(topL.name) + " at " + pct1(topL.rate) + "." : ".");
+      (topL ? (dCoc > topL.rate ? ". <b class=\"pos-t\">Beats</b> " : ". <b class=\"neg-t\">Worse than</b> ") + "paying down " + loanName(topL) + "." : ".");
     return '<p class="ck-v ' + (fails.length ? "neg" : "pos") + '">' + (fails.length ? "Fails: " + fails.join("; ") + "." : "Passes" + (left ? ": " + money(left) + " stays in, " : ": all our cash comes back" + (back ? " plus " + money(back) : "") + ", ") + money(flow) + "/mo cash flow after the loan.") + "</p>" +
       '<section class="kpis k4">' + kpi("Refi loan", money(loan), byRent < byLtv ? "capped by what the rent carries" : "75% of value") + kpi("Cash left in", money(left), "of " + money(st.ckAllIn) + " in") + kpi("Cash flow", money(flow) + "/mo", "after the loan, " + Math.round(B.opexPct * 100) + "% costs, " + st.vacancy + "% vacancy") + kpi("Coverage at 75%", x2(cov), "bank wants 1.25×") + "</section>" + '<p class="ck-down">' + dSay + "</p>";
   }
