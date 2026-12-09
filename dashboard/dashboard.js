@@ -2958,27 +2958,23 @@
     var T = F.RULES.TARGET_YEAR, d = Math.pow(1.03, T - s.year);
     var x = Object.assign({}, s, { rentGrowth: cs.rent / 100, insGrowth: cs.ins / 100, costGrowth: cs.cost / 100, appreciation: cs.value / 100, taxGrowth: cs.value / 100, resetRate: cs.reset / 100 });
     var r = F.strategy(x, plan, T + 15), at = r.years.filter(function (y) { return y.year === T; })[0];
-    // Debt-free: every loan we're paying off is gone (Sam's loans count unless we're keeping them in).
-    var keep = plan.keepOwner;
-    var free = null;
-    r.years.forEach(function (y) { if (free == null && y.debt - (keep ? s.loans.filter(function (l) { return !l.payment; }).reduce(function (a, l) { return a + l.balance; }, 0) : 0) < 1) free = y.year; });
-    return { each: at.freeCash / 24 / d, free: free, at: at, r: r, d: d };
+    return { each: at.freeCash / 24 / d, at: at, r: r, d: d };
   }
   function planOut() {
     var FIN = STRAT_FIN; if (!FIN || !stratInput(FIN)) return '<p class="m">Needs loan balances and rates on Owner Properties.</p>';
     var st = STRAT, goal = st.target, O = planOptions(FIN), cases = PLAN_CASES.map(function (c) { return c[1](st); });
     var res = O.list.map(function (o) { return cases.map(function (cs) { return planRun(FIN, o.plan, cs); }); });
     var baseI = 1, hits = O.list.map(function (o, i) { return res[i][baseI].each >= goal; });
-    var pick = -1; O.list.forEach(function (o, i) { if (hits[i] && (pick < 0 || (res[i][baseI].free || 9999) < (res[pick][baseI].free || 9999))) pick = i; });
+    var pick = -1; O.list.forEach(function (o, i) { if (hits[i] && (pick < 0 || res[i][baseI].at.debt < res[pick][baseI].at.debt)) pick = i; });
     var near = pick >= 0 ? pick : res.reduce(function (b, r, i) { return r[baseI].each > res[b][baseI].each ? i : b; }, 0), R0 = res[near][baseI];
-    var say = pick >= 0 ? "<b>" + esc(O.list[pick].name) + "</b> gets each of us <b>" + money(Math.round(R0.each)) + "/mo at 50</b> (goal " + money(goal) + ") on base assumptions" + (R0.free ? ", and the Fund is debt-free in " + R0.free : "") + "."
-      : "<b>No option reaches " + money(goal) + "/mo each at 50</b> on base assumptions. Closest: <b>" + esc(O.list[near].name) + "</b>, " + money(Math.round(R0.each)) + "/mo each" + (R0.free ? "; debt-free in " + R0.free : "") + ".";
-    var fmt = function (r) { return '<span class="pv' + (r.each >= goal ? " ok" : "") + '">' + (r.each < 0 ? "−" : "") + money(Math.abs(Math.round(r.each))) + "/mo</span>" + '<span class="m">' + (r.free ? "debt-free " + r.free : "debt after " + (F.RULES.TARGET_YEAR + 15)) + "</span>"; };
+    var say = pick >= 0 ? "<b>" + esc(O.list[pick].name) + "</b> gets each of us <b>" + money(Math.round(R0.each)) + "/mo at 50</b> (goal " + money(goal) + ") on base assumptions, owing " + short(R0.at.debt / R0.d) + " at 50."
+      : "<b>No option reaches " + money(goal) + "/mo each at 50</b> on base assumptions. Closest: <b>" + esc(O.list[near].name) + "</b>, " + money(Math.round(R0.each)) + "/mo each, owing " + short(R0.at.debt / R0.d) + " at 50.";
+    var fmt = function (r) { return '<span class="pv' + (r.each >= goal ? " ok" : "") + '">' + (r.each < 0 ? "−" : "") + money(Math.abs(Math.round(r.each))) + "/mo</span>" + '<span class="m">' + ("owes " + short(r.at.debt / r.d) + " at 50") + "</span>"; };
     var h = '<p class="pl-say">' + say + "</p>" +
-      '<section class="kpis k3">' + kpi("Each of us at 50", money(Math.round(R0.each)) + "/mo", "today's dollars · " + esc(O.list[near].name)) + kpi("Debt-free", R0.free ? String(R0.free) : "after " + (F.RULES.TARGET_YEAR + 15), STRAT.keepOwner ? "every bank loan (Sam's kept in)" : "every loan, Sam's too") + kpi("Cash we can use now", money(Math.max(0, FIN.res.free || 0)), "above the " + money(FIN.res.target) + " reserve") + "</section>";
+      '<section class="kpis k3">' + kpi("Each of us at 50", money(Math.round(R0.each)) + "/mo", "today's dollars · " + esc(O.list[near].name)) + kpi("Owed at 50", short(R0.at.debt / R0.d), "today's dollars, " + (STRAT.keepOwner ? "Sam's loans included (kept in)" : "every loan, Sam's too")) + kpi("Cash we can use now", money(Math.max(0, FIN.res.free || 0)), "above the " + money(FIN.res.target) + " reserve") + "</section>";
     h += '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>Option</th>' + PLAN_CASES.map(function (c, i) { return "<th>" + c[0] + '<span class="m">' + (i === 1 ? "your settings" : "rent " + cases[i].rent + "%, ins " + cases[i].ins + "%") + "</span></th>"; }).join("") + "</tr></thead><tbody>" +
       O.list.map(function (o, i) { return '<tr' + (i === near ? ' class="on"' : "") + '><td><b>' + esc(o.name) + "</b>" + (hits[i] ? ' <span class="pill pos">hits goal</span>' : "") + '<br><span class="m">' + o.say + "</span></td>" + res[i].map(function (r) { return "<td>" + fmt(r) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div>" +
-      '<p class="m">Each of us a month at 50, in today\'s dollars, after every loan payment, repairs, vacancy and risk; nothing paid out before. Green meets the ' + money(goal) + " goal. " +
+      '<p class="m">Each of us a month at 50, and what the Fund still owes then, in today\'s dollars, after every loan payment, repairs, vacancy and risk; nothing paid out before. Green meets the ' + money(goal) + " goal. " +
       (O.fromSheet ? "Rents to market uses the Market rent column on Owner Properties." : "Rents to market uses the slider until Market rent is filled in on Owner Properties.") + "</p>";
     return h;
   }
