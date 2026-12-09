@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08i';
+const CODE_VERSION = '2026-12-08j';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -3924,7 +3924,7 @@ function testText(text) {
 // at what rate, and how much of our own cash went in. The dashboard turns these into cap rate, cash-on-cash, DSCR,
 // equity, LTV and the pay-down order. Blank cells are fine: the dashboard says which numbers they hold back.
 const HOLD_TAB = 'Owner Properties';
-const HOLD_HEAD = ['Property', 'Units', 'Acquired', 'Cost', 'Cash in', 'Value', 'Value as of', 'Lender', 'Balance', 'Balance as of', 'Rate', 'Payment', 'Maturity', 'Notes', 'Comps pulled', 'Use value'];
+const HOLD_HEAD = ['Property', 'Units', 'Acquired', 'Cost', 'Cash in', 'Value', 'Value as of', 'Lender', 'Balance', 'Balance as of', 'Rate', 'Payment', 'Maturity', 'Notes', 'Comps pulled', 'Use value', 'Market rent'];
 
 function holdingsSheet_(ss) {
   let sh = ss.getSheetByName(HOLD_TAB);
@@ -3966,6 +3966,8 @@ function readHoldings_(ss) {
         compsPulled: cellDate_(get(r, 'Comps pulled')),
         // "Appraisal" or "Comps" to settle which value counts for this home; blank lets the dashboard decide.
         useValue: String(get(r, 'Use value') || '').trim().toLowerCase(),
+        // What the whole home (every unit) would rent for a month today; the plan's rents-to-market list.
+        marketRent: n(get(r, 'Market rent')),
       })).filter((x) => x.name),
     };
   } catch (e) {

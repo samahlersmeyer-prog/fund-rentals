@@ -21,10 +21,15 @@
     RENT_GROWTH: 0.03, COST_GROWTH: 0.035,
     REPAIRS_EXTRA: 0.05,    // of rent, on top of booked repairs: older homes run 8–10% of rent over time
     // A typical buy in our buy box: 25% down + closing, a 20-year bank loan at 7.25%.
-    BUY: { price: 130000, cashPct: 0.28, loanPct: 0.75, rent: 1450, opexPct: 0.35, rate: 0.0725, years: 20, valuePct: 1.1 },
+    // opexPct: tax, insurance, repairs, capex and turnover on an older home; 40% is what lenders and the team used.
+    BUY: { price: 130000, cashPct: 0.28, loanPct: 0.75, rent: 1450, opexPct: 0.4, rate: 0.0725, years: 20, valuePct: 1.1 },
     // No cash out of pocket: buy under value, rehab, refi at 75% of the appraisal so the new loan
     // repays everything we put in. `bridge` (of value) is cash we front for purchase + rehab until the refi; it comes back.
-    NCOOP: { ltv: 0.75, bridge: 0.3, perYear: 0.5 },
+    // The bank sizes the refi loan to the lower of ltv × value and what the rent carries at `dscr` (NOI ÷ payment), so
+    // with Bippus some cash usually stays in the house.
+    NCOOP: { ltv: 0.75, bridge: 0.3, perYear: 0.5, dscr: 1.25 },
+    // Bippus's 20-year commercial notes reprice every 5 years (5-year FHLB rate + 3%).
+    RESET: { every: 5, rate: 0.0725 },
     // Two kinds of risk (today's dollars, grown with costs or values):
     //   Portfolio: every home we own carries a yearly expected cost of big problems (eviction, lawsuit, casualty) plus
     //   our time; each home we add raises that rate `climb` for every home, the ones we have too.
@@ -95,7 +100,7 @@
       var rate = num(h.rate), rateEst = false;
       if (rate == null && h.balance > 0 && payment && left) { rate = impliedRate(h.balance, payment, left); rateEst = rate != null; }
       var x = {
-        name: h.name, units: h.units, lender: h.lender, notes: h.notes, inPnl: has,
+        name: h.name, units: h.units, lender: h.lender, notes: h.notes, inPnl: has, marketRent: num(h.marketRent),
         income: has ? inc * k : null, other: has ? other * k : null, insurance: ins * k, tax: has ? tax : null,
         noi: noi, debtService: ds, cashFlow: noi != null && ds != null ? noi - ds : null,
         value: num(h.value), balance: num(h.balance), cashIn: num(h.cashIn), cost: num(h.cost),
@@ -270,6 +275,10 @@
    *   A bought home's price, rent and costs grow with the rest from the year it's bought.
    *   A loan with no payment is interest-only (the owner loans) until paid off by hand.
    *   flip: profit a year from flips, added to cash every year (0 = no flips).
+   *   tax, ins: today's property tax and insurance a year (left out of opex), growing at taxGrowth and insGrowth.
+   *   cashRate: what cash held in the bank earns a year.
+   *   resetRate: the rate a loan with `resets` (years it reprices, from s.loans) moves to; its payment re-amortizes over
+   *     the months it has left.
    *   vacancy: share of a bought home's rent lost to empty months and turnover (today's homes come in with it applied).
    *   risk: { perHome, climb, homes0 } portfolio risk: with `homes0` homes today and n bought, a year costs
    *     (homes0 + n) × perHome × (1 + climb × n), grown with costs, out of free cash.
@@ -279,7 +288,9 @@
    *     refinanced at ltv so no cash stays in. Needs bridge × price on hand to start one; perYear can be 0.5 (one every 2 years).
    * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown" | "ncoop", until (last year of reinvesting), buyUntil (hybrid),
    *         draw (paid to the owners each year before reinvesting), keepUntil (no payouts through this year: cash is held),
-   *         maxHomes (stop buying after this many) }
+   *         maxHomes (stop buying after this many), order ("rate": highest rate first; default: most payment freed per
+   *         dollar), keepOwner (leave interest-only owner loans alone), bump (one-time rent raise to market, share of rent,
+   *         phased in over the first year) }
    *   While reinvesting, each year's free cash goes to the plan; after `until` it's all paid out to the owners.
    *   "ncoop" buys at its pace and puts cash above the bridge on the loans (pay-down rules below).
    *   Pay-down goes to the loan that frees the most monthly payment per dollar (payment ÷ balance), so cash flow rises
@@ -288,8 +299,9 @@
    */
   function strategy(s, plan, toYear) {
     plan = plan || {};
-    var loans = (s.loans || []).map(function (l) { return { name: l.name, start: l.balance, balance: l.balance, rate: l.rate, payment: l.payment || 0, io: !l.payment, off: null }; });
-    var income = s.income, opex = s.opex, value = s.value, cash = s.cash || 0, bought = 0, out = [];
+    var loans = (s.loans || []).map(function (l) { return { name: l.name, start: l.balance, balance: l.balance, rate: l.rate, payment: l.payment || 0, io: !l.payment, off: null, left: l.months || 0, resets: l.resets || [] }; });
+    var income = s.income * (1 + (plan.bump || 0)), opex = s.opex, value = s.value, cash = s.cash || 0, bought = 0, out = [];
+    var tax = s.tax || 0, ins = s.ins || 0, taxG = s.taxGrowth != null ? s.taxGrowth : s.costGrowth, insG = s.insGrowth != null ? s.insGrowth : s.costGrowth;
     var B = s.buy || {}, F = s.refi, N = s.ncoop || RULES.NCOOP, credit = Math.max(0, 1 - N.perYear); // first buy lands in year one
     var addHome = function (y, loan, price, rent) {
       loans.push({ name: "Home bought " + y, start: loan, balance: loan, rate: B.rate, payment: pmt(loan, B.rate, B.years * 12), io: false, off: null, bought: y });
@@ -297,8 +309,8 @@
       income += rent * 12 * (1 - (s.vacancy || 0)) / (1 + s.rentGrowth); opex += rent * 12 * B.opexPct / (1 + s.costGrowth); value += price / (1 + s.appreciation);
     };
     var payDown = function (ev, keep) {
-      loans.filter(function (l) { return l.balance > 0; })
-        .sort(function (a, b) { return payPower(b) - payPower(a) || b.rate - a.rate; })
+      loans.filter(function (l) { return l.balance > 0 && !(plan.keepOwner && l.io); })
+        .sort(function (a, b) { return plan.order === "rate" ? b.rate - a.rate || a.balance - b.balance : payPower(b) - payPower(a) || b.rate - a.rate; })
         .forEach(function (l) { var x = Math.min(cash - keep, l.balance); if (x > 0) { ev.extra.push({ name: l.name, amount: x }); l.balance -= x; cash -= x; } });
     };
     for (var y = s.year; y <= toYear; y++) {
@@ -306,18 +318,24 @@
       if (F && F.year === y) loans.forEach(function (l) {
         if (!l.io && l.balance > 0 && l.rate >= F.min) { l.rate = F.rate; l.payment = pmt(l.balance, F.rate, (F.years || 20) * 12); l.refi = true; }
       });
-      var noi = income - opex, ds = 0, ev = { extra: [], buys: 0, off: [] };
+      // A commercial note reprices on its reset year and its payment re-amortizes over what's left of the term.
+      if (s.resetRate) loans.forEach(function (l) {
+        if (!l.io && l.balance > 0 && l.left > 0 && l.resets.indexOf(y) >= 0) { l.rate = s.resetRate; l.payment = pmt(l.balance, l.rate, l.left); l.reset = y; }
+      });
+      var interest = Math.max(0, cash) * (s.cashRate || 0);
+      var noi = income - opex - tax - ins, ds = 0, ev = { extra: [], buys: 0, off: [] };
       for (var m = 0; m < 12; m++) loans.forEach(function (l) {
         if (l.balance <= 0) return;
         var int = l.balance * l.rate / 12, pay = l.io ? int : Math.min(l.payment, l.balance + int);
         l.balance -= pay - int; ds += pay;
         if (l.balance < 0.01) l.balance = 0;
       });
+      loans.forEach(function (l) { l.left = Math.max(0, l.left - 12); });
       var Rk = s.risk || { perHome: 0, climb: 0 }, doors = (Rk.homes0 || 0) + bought;
       var risk = doors ? doors * Rk.perHome * (1 + Rk.climb * bought) * Math.pow(1 + s.costGrowth, y - s.year) : 0;
       var Pj = s.project || {}, grow = Math.pow(1 + s.appreciation, y - s.year);
       var overrun = (Pj.overPct || 0) * (Pj.overAmt || 0) * grow, stolen = (Pj.theftPct || 0) * (Pj.theftAmt || 0) * grow;
-      var free = noi - ds - risk, paid = 0, mode = y > (plan.until || 0) ? "none"
+      var free = noi - ds - risk + interest, paid = 0, mode = y > (plan.until || 0) ? "none"
         : plan.grow === "buy-then-paydown" ? (y <= (plan.buyUntil || 0) ? "buy" : "paydown") : plan.grow || "none";
       cash += free + (s.flip || 0);
       // A set yearly draw for the owners comes out first, even while reinvesting.
@@ -332,9 +350,13 @@
       } else if (mode === "ncoop") {
         var worth = B.price * Math.pow(1 + s.appreciation, y - s.year), bridge = worth * N.bridge;
         credit += N.perYear;
-        while (credit >= 1 && cash >= bridge && !(bought >= plan.maxHomes)) {
-          credit--; bought++; ev.buys++; cash -= overrun + stolen; ev.project = (ev.project || 0) + overrun + stolen;
-          addHome(y, Math.max(0, worth * N.ltv - overrun), worth, B.rent * Math.pow(1 + s.rentGrowth, y - s.year));
+        var nrent = B.rent * Math.pow(1 + s.rentGrowth, y - s.year), allIn = worth * N.ltv;
+        // What the rent carries: a year's NOI over the DSCR, as a loan at today's buy rate and term.
+        var carry = N.dscr ? nrent * 12 * (1 - (s.vacancy || 0)) * (1 - B.opexPct) / N.dscr / (pmt(1, B.rate, B.years * 12) * 12) : Infinity;
+        var nloan = Math.max(0, Math.min(allIn - overrun, carry)), stays = allIn - nloan; // our cash left in the house (overrun included)
+        while (credit >= 1 && cash >= Math.max(bridge, stays + stolen) && !(bought >= plan.maxHomes)) {
+          credit--; bought++; ev.buys++; cash -= stays + stolen; ev.project = (ev.project || 0) + stays + stolen;
+          addHome(y, nloan, worth, nrent);
         }
         payDown(ev, bridge);
       } else if (mode === "paydown") {
@@ -345,7 +367,7 @@
       var debt = loans.reduce(function (a, l) { return a + l.balance; }, 0);
       out.push({ year: y, mode: mode, income: income, noi: noi, debtService: ds, risk: risk, freeCash: free, paidOut: paid, debt: debt, value: value, held: cash,
         equity: value - debt + Math.max(0, cash), homesBought: bought, loansLeft: loans.filter(function (l) { return l.balance > 0; }).length, ev: ev });
-      income *= 1 + s.rentGrowth; opex *= 1 + s.costGrowth; value *= 1 + s.appreciation;
+      income *= 1 + s.rentGrowth; opex *= 1 + s.costGrowth; value *= 1 + s.appreciation; tax *= 1 + taxG; ins *= 1 + insG;
     }
     return { years: out, at: out[out.length - 1], loans: loans, paidTotal: out.reduce(function (a, r) { return a + r.paidOut; }, 0) };
   }
