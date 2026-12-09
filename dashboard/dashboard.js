@@ -520,6 +520,7 @@
     var dealsOpen = [].map.call(document.querySelectorAll("details.deal[open]"), function (x) { return x.getAttribute("data-deal"); });
     if (openDeal) { dealsOpen.push(openDeal); openDeal = ""; }
     $("app").innerHTML = html;
+    scDraw(); // the scenario chart sizes itself to the page, so it draws once it is on screen
     if (window.FundLive) window.FundLive.data(d); // Messages: live conversations from the business line
     wasOpen.forEach(function (id) { var x = document.querySelector('details.rent[data-unit="' + id + '"]'); if (x) x.open = true; });
     dealsOpen.forEach(function (id) { var x = document.querySelector('details.deal[data-deal="' + id + '"]'); if (x) x.open = true; });
@@ -3035,7 +3036,7 @@
       '<label class="st-in st-chk"><span><input type="checkbox" data-st="refi"' + (STRAT.refi ? " checked" : "") + '> Refinance loans above the new rate</span>' +
       '<span class="st-pair">to <input type="number" data-st="refiRate" min="3" max="9" step="0.125" value="' + STRAT.refiRate + '">% in <input type="number" data-st="refiYear" min="' + s.year + '" max="' + F.RULES.TARGET_YEAR + '" step="1" value="' + STRAT.refiYear + '"></span></label>' +
       '</div><p class="m">Repairs: what\'s booked on the P&amp;L plus this share of rent for roofs, furnaces and turnovers (older homes run 8–10% all in). A new buy puts ' + Math.round(F.RULES.BUY.cashPct * 100) + "% of the price down, borrows " + Math.round(F.RULES.BUY.loanPct * 100) + "% over " + F.RULES.BUY.years + " years, and runs " + Math.round(F.RULES.BUY.opexPct * 100) + "% of rent in costs. <button type=\"button\" class=\"act\" data-st-reset>Reset</button></p></details></section>" +
-      '<div id="houseHeat">' + houseHeat() + "</div>";
+      scLab() + '<div id="houseHeat">' + houseHeat() + "</div>";
   }
   function stratFmt(c, v) { return c[5] === "yr" ? (+v > F.RULES.TARGET_YEAR ? "after 50 (everything goes back in)" : "in " + v) : c[5] === "$" ? money(+v) : c[5] === "$/mo" ? money(+v) + "/mo" : (+v) + (c[5].charAt(0) === "%" ? c[5] : " " + c[5]); }
   var STRAT_RUN = null;
@@ -3076,14 +3077,12 @@
     });
     var h = '<div class="st-plan"><p class="st-k">' + (sel === best ? "The plan" : "Looking at") + '</p><p class="st-say">' + planSay(sel, T) + ".</p>" +
       '<section class="kpis k4">' + kpi("Free cash, " + s.year, money(y1.freeCash), "after loan payments and repairs") +
-      kpi("Each of us at 50", '<span class="' + (sel.atT.freeCash >= stratTarget(s.year) ? "pos" : "neg") + '">' + money(real(sel.atT.freeCash) / 24) + "/mo</span>", "today's dollars; goal " + money(STRAT.target) + "/mo (" + money(sel.atT.freeCash) + "/yr for the Fund)") +
+      kpi("Each of us at 50", '<span class="' + (sel.atT.freeCash >= stratTarget(s.year) ? "pos" : "neg") + '">' + money(real(sel.atT.freeCash) / 24) + "</span>", "a month, today's dollars; goal " + money(STRAT.target) + "/mo (" + money(sel.atT.freeCash) + "/yr for the Fund)") +
       kpi(sel.debtFree ? "Debt-free" : "Owed at 50", sel.debtFree ? String(sel.debtFree) : money(sel.atT.debt), sel.debtFree ? "every loan, owner loans too" : "of " + money(s.loans.reduce(function (a, l) { return a + l.balance; }, 0)) + " today") +
       kpi("Paid out before 50", money(sel.outT), "to the two of us, " + s.year + "–" + T) + "</section>" +
       (sel !== best ? '<p class="m">Best for this goal is: ' + planSay(best, T) + '. <button type="button" class="act" data-st-pick="">Show the best plan</button></p>' : "") + "</div>";
     h += '<div class="st-two"><div><h3>This year</h3><ol class="plan">' + now.map(function (x) { return "<li>" + x + "</li>"; }).join("") + "</ol></div>" +
       '<div><h3>Milestones</h3><ul class="st-ms">' + ms.slice(0, 14).map(function (m) { return "<li><b>" + m[0] + "</b><span>" + m[1] + "</span><span class=\"m\">" + m[2] + "</span></li>"; }).join("") + "</ul></div></div>";
-    h += '<div class="st-charts">' + stratChart(sel, coast, T, "equity", "Equity: homes minus loans, plus cash") +
-      stratChart(sel, coast, T, "held", "Cash in the bank, above the reserve") + stratChart(sel, coast, T, "freeCash", "Cash flow a year, after loan payments") + "</div>";
     h += '<h3>Compare plans</h3><p class="m">Tap a plan to see it above.</p><div class="tbl-wrap"><table class="fin-t st-cmp"><thead><tr><th>Plan</th><th>A year at 50</th><th>Paid out before 50</th><th>Owed at 50</th><th>Equity at 50</th><th>Paid out by 60</th></tr></thead><tbody>' +
       cmp.map(function (o) {
         return '<tr data-st-pick="' + planId(o.plan) + '" class="' + (o === sel ? "on" : "") + '" tabindex="0"><td>' + (o === best ? '<span class="pill pos">Best</span> ' : "") + planSay(o, T) + (o.early ? ' <span class="m">(pays us out before ' + (STRAT.payFrom > T ? "50" : STRAT.payFrom) + ")</span>" : "") + "</td><td>" + money(o.atT.freeCash) + "</td><td>" + money(o.outT) +
@@ -3110,20 +3109,138 @@
     return h;
   }
   // Free cash a year, this plan against coasting, to 60. Plain SVG, colors from the page's tokens.
-  // One line per plan for a column of the yearly rows (equity, held cash or free cash), this plan against coasting, to 50.
-  function stratChart(sel, coast, T, key, title) {
-    var to50 = function (x) { return x.year <= T; }, A = sel.r.years.filter(to50), C = coast.r.years.filter(to50), W = 640, H = 180, L = 46, B = 22;
-    var max = Math.max.apply(null, A.concat(C).map(function (x) { return x[key]; })) || 1, n = A.length - 1;
-    var X = function (i) { return L + (W - L - 8) * i / n; }, Y = function (v) { return H - B - (H - B - 8) * Math.max(0, v) / max; };
-    var line = function (rows) { return rows.map(function (x, i) { return (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(x[key]).toFixed(1); }).join(" "); };
-    var iT = A.findIndex(function (x) { return x.year === T; });
-    var ticks = [0, 0.5, 1].map(function (f) { return '<text x="' + (L - 6) + '" y="' + (Y(max * f) + 4) + '" text-anchor="end">' + short(max * f) + "</text>"; }).join("");
-    var yrs = A.filter(function (x, i) { return i % 4 === 0; }).map(function (x) { var i = A.indexOf(x); return '<text x="' + X(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + x.year + "</text>"; }).join("");
-    return '<figure class="st-chart"><figcaption class="st-ct">' + title + '</figcaption><svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + title + ": this plan " + money(sel.atT[key]) + " at 50, coasting " + money(coast.atT[key]) + '">' +
-      '<line class="ax" x1="' + L + '" x2="' + W + '" y1="' + Y(0) + '" y2="' + Y(0) + '"/>' + (iT >= 0 ? '<line class="t50" x1="' + X(iT) + '" x2="' + X(iT) + '" y1="8" y2="' + Y(0) + '"/><text class="t50l" x="' + (X(iT) - 4) + '" y="18" text-anchor="end">50</text>' : "") +
-      '<path class="coast" d="' + line(C) + '"/><path class="sel" d="' + line(A) + '"/>' + ticks + yrs + "</svg>" +
-      '<figcaption><span><span class="st-sw sel"></span> This plan: ' + money(sel.atT[key]) + ' at 50</span><span><span class="st-sw coast"></span> Coast (buy nothing): ' + money(coast.atT[key]) + "</span></figcaption></figure>";
+  // ----- Compare scenarios: up to four plans side by side on one big chart, each with its own knobs, redrawn as you drag.
+  // Shared assumptions (rent growth, rates, payout year) come from Strategy to 50; each scenario sets what it buys.
+  var SC_TYPES = { coast: "Coast: buy nothing", paydown: "Pay down the loans", ncoop: "No-cash-out buys", buy: "25% down buys" };
+  var SC_METRICS = [["each", "Each of us / mo"], ["equity", "Equity"], ["held", "Cash in the bank"], ["debt", "Owed"]];
+  var SC_COLORS = ["var(--bar-out)", "var(--pos)", "var(--blue)", "var(--brass)"];
+  var SC0 = { metric: "each", real: true, list: [
+    { type: "coast", on: true }, { type: "ncoop", perYear: 0.5, price: 155000, rent: 1400, flip: 0, on: true },
+    { type: "buy", price: 130000, rent: 1450, flip: 0, on: true }, { type: "ncoop", perYear: 1, price: 130000, rent: 1450, flip: 0, on: false }] };
+  var SC = JSON.parse(JSON.stringify(SC0)), SC_YEAR = null;
+  try { var scSaved = JSON.parse(localStorage.getItem("scLab")); if (scSaved && scSaved.list && scSaved.list.length === 4) SC = scSaved; } catch (e) {}
+  function scSave() { try { localStorage.setItem("scLab", JSON.stringify(SC)); } catch (e) {} }
+  var SC_KNOBS = { perYear: ["Houses a year", 0.5, 3, 0.5], price: ["House value, fixed up", 60000, 250000, 5000], rent: ["Rent", 800, 2500, 25], flip: ["Flip profit a year", 0, 60000, 2500] };
+  function scKnobs(t) { return t === "ncoop" ? ["perYear", "price", "rent", "flip"] : t === "buy" ? ["price", "rent", "flip"] : t === "paydown" ? ["flip"] : []; }
+  function scKnobFmt(k, v) { return k === "perYear" ? (v >= 1 ? v + " a year" : "1 every " + (1 / v) + " yrs") : k === "rent" ? money(v) + "/mo" : money(v); }
+  // Run one scenario from today's books: the Strategy inputs with this scenario's house, pace and flips.
+  function scRun(c) {
+    var s = stratInput(STRAT_FIN); if (!s) return null;
+    var x = Object.assign({}, s, { flip: c.flip || 0, buy: Object.assign({}, s.buy, { price: c.price || s.buy.price, rent: c.rent || s.buy.rent, valuePct: 1 }),
+      ncoop: Object.assign({}, s.ncoop, { perYear: c.perYear || s.ncoop.perYear }) });
+    var T = F.RULES.TARGET_YEAR, keep = STRAT.payFrom > 0 ? STRAT.payFrom - 1 : 0;
+    var r = F.strategy(x, { grow: c.type === "coast" ? "none" : c.type, until: c.type === "coast" ? 0 : T, keepUntil: keep, draw: STRAT.draw }, T);
+    return { y0: s.year, years: r.years };
   }
+  function scVal(row, y0) {
+    var m = SC.metric, v = m === "each" ? row.freeCash / 24 : m === "equity" ? row.equity : m === "held" ? row.held : row.debt;
+    return SC.real ? v / Math.pow(1.03, row.year - y0) : v;
+  }
+  function scAxis(v) { var a = Math.abs(v); return (v < 0 ? "−" : "") + (a >= 1e6 ? "$" + (a / 1e6).toFixed(a >= 1e7 ? 0 : 1) + "M" : a >= 1000 ? "$" + Math.round(a / 1000) + "k" : "$" + Math.round(a)); }
+  function scNice(max) { var p = Math.pow(10, Math.floor(Math.log10(max || 1))), f = max / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; }
+  function scCard(c, i) {
+    var opts = Object.keys(SC_TYPES).map(function (k) { return '<option value="' + k + '"' + (c.type === k ? " selected" : "") + ">" + SC_TYPES[k] + "</option>"; }).join("");
+    var knobs = scKnobs(c.type).map(function (k) {
+      var d = SC_KNOBS[k], v = c[k] != null ? c[k] : (k === "flip" ? 0 : k === "perYear" ? 0.5 : k === "price" ? STRAT.buyPrice : STRAT.buyRent); c[k] = v;
+      return '<label class="sc-k"><span>' + d[0] + ' <b data-sc-out="' + i + ":" + k + '">' + scKnobFmt(k, v) + '</b></span><input type="range" data-sc="' + i + ":" + k + '" min="' + d[1] + '" max="' + d[2] + '" step="' + d[3] + '" value="' + v + '"></label>';
+    }).join("");
+    return '<div class="sc-card' + (c.on ? "" : " off") + '" style="--c:' + SC_COLORS[i] + '" data-sc-card="' + i + '">' +
+      '<div class="sc-top"><button type="button" class="sc-on" data-sc-on="' + i + '" aria-pressed="' + !!c.on + '" aria-label="Show scenario ' + "ABCD"[i] + ' on the chart"><span class="sc-sw' + (i === 0 ? " dash" : "") + '"></span>' + "ABCD"[i] + "</button>" +
+      '<select data-sc-type="' + i + '" aria-label="Scenario ' + "ABCD"[i] + ' plan">' + opts + "</select></div>" +
+      '<p class="sc-val"><b data-sc-val="' + i + '">—</b><span class="m" data-sc-sub="' + i + '"></span></p>' +
+      (knobs || '<p class="m sc-none">Today\'s homes, normal loan payments, and cash piling up in the bank.</p>') + "</div>";
+  }
+  function scLab() {
+    if (!STRAT_FIN || !stratInput(STRAT_FIN)) return "";
+    var seg = function (attr, k, l, on) { return '<button type="button" ' + attr + '="' + k + '" aria-pressed="' + on + '">' + l + "</button>"; };
+    return '<section class="card grow" id="scLab"><div class="today-head"><div><h2>Compare scenarios</h2><p class="sub">Change any scenario and the chart redraws as you drag. Drag across the chart to read any year. Rent growth, costs, loan rate and when we start paying ourselves come from <i>Change the assumptions</i> above.</p></div></div>' +
+      '<div class="sc-bar"><span class="seg" role="group" aria-label="Show">' + SC_METRICS.map(function (m) { return seg("data-sc-metric", m[0], m[1], SC.metric === m[0]); }).join("") + "</span>" +
+      '<span class="seg" role="group" aria-label="Dollars">' + seg("data-sc-real", "1", "Today's $", SC.real) + seg("data-sc-real", "0", "Future $", !SC.real) + "</span></div>" +
+      '<p class="sc-read" id="scRead"></p><div class="sc-plot" id="scPlot"></div>' +
+      '<div class="sc-cards" id="scCards">' + SC.list.map(scCard).join("") + "</div>" +
+      '<p class="m">Equity is what the homes are worth minus every loan (Sam\'s too), plus cash. "Each of us / mo" is the Fund\'s cash flow after loan payments, split two ways; while we take nothing out it stays in the business. <button type="button" class="act" data-sc-reset>Reset scenarios</button></p></section>';
+  }
+  function scDraw() {
+    var box = $("scPlot"); if (!box || !STRAT_FIN) return;
+    var T = F.RULES.TARGET_YEAR, runs = SC.list.map(function (c) { return c.on ? scRun(c) : null; });
+    var first = runs.filter(Boolean)[0];
+    // Cards: each scenario's number at the year being read, and a one-line summary at 50.
+    var yr = SC_YEAR || T;
+    SC.list.forEach(function (c, i) {
+      var r = runs[i] || scRun(c), row = r && r.years.filter(function (x) { return x.year === yr; })[0], at = r && r.years[r.years.length - 1];
+      var v = $q('[data-sc-val="' + i + '"]'), sub = $q('[data-sc-sub="' + i + '"]');
+      if (v && row) v.textContent = money(Math.round(scVal(row, r.y0))) + (SC.metric === "each" ? "/mo" : "");
+      if (sub && at) sub.textContent = " in " + yr + " · " + (at.homesBought ? at.homesBought + " homes bought by 50" : "no homes bought");
+    });
+    if (!first) { box.innerHTML = '<p class="m sc-empty">Turn on a scenario below to see it here.</p>'; $("scRead").textContent = ""; return; }
+    var W = Math.max(300, box.clientWidth || 640), H = Math.round(Math.min(400, Math.max(240, W * 0.45))), L = 54, R = 14, Tp = 14, B = 26;
+    var years = first.years.map(function (x) { return x.year; }), n = years.length - 1;
+    var all = []; runs.forEach(function (r) { if (r) r.years.forEach(function (x) { all.push(scVal(x, r.y0)); }); });
+    var goal = SC.metric === "each" ? (SC.real ? STRAT.target : null) : null;
+    if (goal) all.push(goal);
+    var lo = Math.min(0, Math.min.apply(null, all)), hi = Math.max.apply(null, all) || 1, step = scNice((hi - lo) / 4);
+    hi = Math.ceil(hi / step) * step; lo = Math.floor(lo / step) * step;
+    var X = function (i) { return L + (W - L - R) * i / n; }, Y = function (v) { return Tp + (H - Tp - B) * (hi - v) / (hi - lo || 1); };
+    var g = "";
+    for (var t = lo; t <= hi + 1e-6; t += step) g += '<line class="gr" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(t) + '" y2="' + Y(t) + '"/><text x="' + (L - 8) + '" y="' + (Y(t) + 4) + '" text-anchor="end">' + scAxis(t) + "</text>";
+    var every = W < 480 ? 3 : 2;
+    years.forEach(function (y, i) { if ((i % every === 0 && n - i >= every) || i === n) g += '<text x="' + X(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + (i === n ? "50" : y) + "</text>"; });
+    if (goal) g += '<line class="goal" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(goal) + '" y2="' + Y(goal) + '"/><text class="goal-l" x="' + (L + 6) + '" y="' + (Y(goal) - 6) + '">Goal ' + money(goal) + "/mo each</text>";
+    // Draw the shown scenarios, coast first so the plans sit on top.
+    runs.forEach(function (r, i) {
+      if (!r) return;
+      g += '<path class="ln' + (i === 0 ? " dash" : "") + '" style="stroke:' + SC_COLORS[i] + '" d="' + r.years.map(function (x, k) { return (k ? "L" : "M") + X(k).toFixed(1) + " " + Y(scVal(x, r.y0)).toFixed(1); }).join(" ") + '"/>';
+    });
+    var yi = years.indexOf(yr), cx = X(yi);
+    g += '<line class="scrub" x1="' + cx + '" x2="' + cx + '" y1="' + Tp + '" y2="' + (H - B) + '"/>';
+    runs.forEach(function (r, i) { if (r) g += '<circle cx="' + cx + '" cy="' + Y(scVal(r.years[yi], r.y0)) + '" r="5" style="fill:' + SC_COLORS[i] + '"/>'; });
+    var label = SC_METRICS.filter(function (m) { return m[0] === SC.metric; })[0][1];
+    box.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" tabindex="0" role="img" aria-label="' + label + ' by year for each scenario. Use the arrow keys to read a year.">' + g + "</svg>";
+    $("scRead").innerHTML = "<b>" + (yr === T ? yr + " (Sam turns 50)" : yr) + "</b> · " + label + (SC.real ? " in today's dollars" : "");
+  }
+  function $q(sel) { return document.querySelector(sel); }
+  function scYearAt(e) {
+    var svg = $q("#scPlot svg"); if (!svg) return null;
+    var b = svg.getBoundingClientRect(), W = +svg.getAttribute("width"), x = (e.clientX - b.left) * W / b.width;
+    var y0 = stratInput(STRAT_FIN).year, n = F.RULES.TARGET_YEAR - y0, i = Math.round((x - 54) / ((W - 68) / n));
+    return y0 + Math.max(0, Math.min(n, i));
+  }
+  var scRaf = 0;
+  function scQueue() { if (!scRaf) scRaf = requestAnimationFrame(function () { scRaf = 0; scDraw(); }); }
+  document.addEventListener("input", function (e) {
+    var k = e.target.getAttribute && e.target.getAttribute("data-sc"); if (!k) return;
+    var p = k.split(":"), c = SC.list[+p[0]]; c[p[1]] = +e.target.value;
+    var o = $q('[data-sc-out="' + k + '"]'); if (o) o.textContent = scKnobFmt(p[1], c[p[1]]);
+    scSave(); scQueue();
+  });
+  document.addEventListener("change", function (e) {
+    var i = e.target.getAttribute && e.target.getAttribute("data-sc-type"); if (i == null) return;
+    SC.list[+i].type = e.target.value; SC.list[+i].on = true;
+    var card = $q('[data-sc-card="' + i + '"]'); if (card) card.outerHTML = scCard(SC.list[+i], +i);
+    var sel = $q('[data-sc-type="' + i + '"]'); if (sel) sel.focus();
+    scSave(); scDraw();
+  });
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest && e.target.closest("[data-sc-metric],[data-sc-real],[data-sc-on],[data-sc-reset]"); if (!t) return;
+    if (t.hasAttribute("data-sc-metric")) SC.metric = t.getAttribute("data-sc-metric");
+    else if (t.hasAttribute("data-sc-real")) SC.real = t.getAttribute("data-sc-real") === "1";
+    else if (t.hasAttribute("data-sc-on")) { var c = SC.list[+t.getAttribute("data-sc-on")]; c.on = !c.on; t.setAttribute("aria-pressed", c.on); t.closest(".sc-card").classList.toggle("off", !c.on); }
+    else { SC = JSON.parse(JSON.stringify(SC0)); var cs = $("scCards"); if (cs) cs.innerHTML = SC.list.map(scCard).join(""); }
+    [].forEach.call(document.querySelectorAll("[data-sc-metric]"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-sc-metric") === SC.metric); });
+    [].forEach.call(document.querySelectorAll("[data-sc-real]"), function (b) { b.setAttribute("aria-pressed", (b.getAttribute("data-sc-real") === "1") === SC.real); });
+    scSave(); scDraw();
+  });
+  // Read a year: drag (or hover) across the chart; it snaps back to 50 when you let go.
+  document.addEventListener("pointermove", function (e) { if (!e.target.closest || !e.target.closest("#scPlot")) return; var y = scYearAt(e); if (y && y !== SC_YEAR) { SC_YEAR = y; scQueue(); } });
+  document.addEventListener("pointerdown", function (e) { if (!e.target.closest || !e.target.closest("#scPlot")) return; var y = scYearAt(e); if (y) { SC_YEAR = y; scQueue(); } });
+  ["pointerleave", "pointercancel"].forEach(function (ev) { document.addEventListener(ev, function (e) { if (e.target.id === "scPlot" || (e.target.closest && e.target.closest("#scPlot") && ev === "pointercancel")) { SC_YEAR = null; scQueue(); } }, true); });
+  document.addEventListener("keydown", function (e) {
+    if (!e.target.closest || !e.target.closest("#scPlot") || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault(); var y0 = stratInput(STRAT_FIN).year, T = F.RULES.TARGET_YEAR, y = SC_YEAR || T;
+    SC_YEAR = Math.max(y0, Math.min(T, y + (e.key === "ArrowLeft" ? -1 : 1))); scDraw(); var svg = $q("#scPlot svg"); if (svg) svg.focus();
+  });
+  window.addEventListener("resize", scQueue);
+
   // Every home ranked, a heat map like the Favor Index: darker green is better within each column; red is losing money.
   var HEAT_COLS = [
     ["cf", "Cash flow / yr", function (x) { return x.cashFlow; }, money, 1], ["cap", "Cap rate", function (x) { return x.cap; }, pct1, 1],
@@ -3159,7 +3276,7 @@
       }).join("") + "</tbody></table></div>" +
       '<p class="hm-legend"><span class="st-sw hmneg"></span>Losing money <span class="st-sw hm0"></span>Weakest <span class="st-sw hm1"></span><span class="st-sw hm2"></span><span class="st-sw hm3"></span><span class="st-sw hm4"></span>Best · Overall is the average shading across the six columns. Cash flow uses this year\'s actual rent and costs.</p></section>';
   }
-  function stratRedraw() { stratSave(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); }
+  function stratRedraw() { stratSave(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); scDraw(); }
   document.addEventListener("input", function (e) {
     var k = e.target.getAttribute && e.target.getAttribute("data-st");
     if (!k || !STRAT_FIN) return;
