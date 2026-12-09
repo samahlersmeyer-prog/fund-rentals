@@ -25,9 +25,13 @@
     // No cash out of pocket: buy under value, rehab, refi at 75% of the appraisal so the new loan
     // repays everything we put in. `bridge` (of value) is cash we front for purchase + rehab until the refi; it comes back.
     NCOOP: { ltv: 0.75, bridge: 0.3, perYear: 0.5 },
-    // Risk and hassle of each home we add (Jack's point): a year's expected cost of big problems (eviction, a roof, a
-    // lawsuit) plus our time, in today's dollars. Each added home makes it `climb` worse for every added home.
-    RISK: { perHome: 2500, climb: 0.1 },
+    // Two kinds of risk (today's dollars, grown with costs or values):
+    //   Portfolio: every home we own carries a yearly expected cost of big problems (eviction, lawsuit, casualty) plus
+    //   our time; each home we add raises that rate `climb` for every home, the ones we have too.
+    //   Project: each buy has a chance the rehab or appraisal leaves cash in the house (`overPct` × `overAmt`, stays as
+    //   equity) and a chance a contractor walks with money (`theftPct` × `theftAmt`, gone). Expected values per buy.
+    RISK: { perHome: 1000, climb: 0.05 },
+    PROJECT: { overPct: 0.25, overAmt: 20000, theftPct: 0.05, theftAmt: 30000 },
   };
 
   function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
@@ -267,8 +271,10 @@
    *   A loan with no payment is interest-only (the owner loans) until paid off by hand.
    *   flip: profit a year from flips, added to cash every year (0 = no flips).
    *   vacancy: share of a bought home's rent lost to empty months and turnover (today's homes come in with it applied).
-   *   risk: { perHome, climb } for every home bought here: n added homes cost n × perHome × (1 + climb × (n − 1)) a
-   *     year (grown with costs), taken out of free cash. Homes we own today aren't charged; this is the cost of scaling.
+   *   risk: { perHome, climb, homes0 } portfolio risk: with `homes0` homes today and n bought, a year costs
+   *     (homes0 + n) × perHome × (1 + climb × n), grown with costs, out of free cash.
+   *   project: { overPct, overAmt, theftPct, theftAmt } per buy: overPct × overAmt of extra cash goes in (the loan is that
+   *     much smaller) and theftPct × theftAmt is lost, both grown with values.
    *   ncoop: { ltv, bridge, perYear } for "ncoop" buys: a home worth buy.price bought and rehabbed for ltv of its value,
    *     refinanced at ltv so no cash stays in. Needs bridge × price on hand to start one; perYear can be 0.5 (one every 2 years).
    * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown" | "ncoop", until (last year of reinvesting), buyUntil (hybrid),
@@ -307,7 +313,10 @@
         l.balance -= pay - int; ds += pay;
         if (l.balance < 0.01) l.balance = 0;
       });
-      var Rk = s.risk || { perHome: 0, climb: 0 }, risk = bought ? bought * Rk.perHome * (1 + Rk.climb * (bought - 1)) * Math.pow(1 + s.costGrowth, y - s.year) : 0;
+      var Rk = s.risk || { perHome: 0, climb: 0 }, doors = (Rk.homes0 || 0) + bought;
+      var risk = doors ? doors * Rk.perHome * (1 + Rk.climb * bought) * Math.pow(1 + s.costGrowth, y - s.year) : 0;
+      var Pj = s.project || {}, grow = Math.pow(1 + s.appreciation, y - s.year);
+      var overrun = (Pj.overPct || 0) * (Pj.overAmt || 0) * grow, stolen = (Pj.theftPct || 0) * (Pj.theftAmt || 0) * grow;
       var free = noi - ds - risk, paid = 0, mode = y > (plan.until || 0) ? "none"
         : plan.grow === "buy-then-paydown" ? (y <= (plan.buyUntil || 0) ? "buy" : "paydown") : plan.grow || "none";
       cash += free + (s.flip || 0);
@@ -316,14 +325,17 @@
       if (mode === "buy") {
         var price = B.price * Math.pow(1 + s.appreciation, y - s.year), rent = B.rent * Math.pow(1 + s.rentGrowth, y - s.year);
         var need = price * B.cashPct;
-        while (need > 0 && cash >= need && !(bought >= plan.maxHomes)) {
-          cash -= need; bought++; ev.buys++;
+        while (need > 0 && cash >= need + overrun + stolen && !(bought >= plan.maxHomes)) {
+          cash -= need + overrun + stolen; bought++; ev.buys++; ev.project = (ev.project || 0) + overrun + stolen;
           addHome(y, price * B.loanPct, price * (B.valuePct || 1), rent);
         }
       } else if (mode === "ncoop") {
         var worth = B.price * Math.pow(1 + s.appreciation, y - s.year), bridge = worth * N.bridge;
         credit += N.perYear;
-        while (credit >= 1 && cash >= bridge && !(bought >= plan.maxHomes)) { credit--; bought++; ev.buys++; addHome(y, worth * N.ltv, worth, B.rent * Math.pow(1 + s.rentGrowth, y - s.year)); }
+        while (credit >= 1 && cash >= bridge && !(bought >= plan.maxHomes)) {
+          credit--; bought++; ev.buys++; cash -= overrun + stolen; ev.project = (ev.project || 0) + overrun + stolen;
+          addHome(y, Math.max(0, worth * N.ltv - overrun), worth, B.rent * Math.pow(1 + s.rentGrowth, y - s.year));
+        }
         payDown(ev, bridge);
       } else if (mode === "paydown") {
         payDown(ev, 0);
