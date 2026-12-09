@@ -169,7 +169,7 @@ assert.ok(rf.years[1].debtService < coast.years[1].debtService && rf.loans[1].ra
 const PL = F.plans(S0, 2040, "income", 0);
 assert.ok(PL.length > 20 && PL.every(function (p, i) { return i === 0 || p.score <= PL[i - 1].score; }) && PL[0].score === PL[0].atT.freeCash);
 // No cash out of pocket: the home's loan is 75% of its value, no cash is spent on it, and the pace holds (one every 2 years).
-const nc = F.strategy(Object.assign({}, S0, { cash: 50000, buy: Object.assign({}, F.RULES.BUY, { price: 100000, rent: 1200 }) }), { grow: "ncoop", until: 2030 }, 2030);
+const nc = F.strategy(Object.assign({}, S0, { cash: 50000, buy: Object.assign({}, F.RULES.BUY, { price: 100000, rent: 1200 }), ncoop: { ltv: 0.75, bridge: 0.3, perYear: 0.5 } }), { grow: "ncoop", until: 2030 }, 2030);
 const ncHome = nc.loans.filter(function (l) { return l.bought; });
 assert.ok(ncHome.length === 2 && Math.abs(ncHome[0].start - 75000) < 1 && nc.years[0].ev.buys === 1 && nc.years[1].ev.buys === 0);
 assert.ok(nc.years.every(function (y) { return y.held >= 0; }));
@@ -206,4 +206,19 @@ assert.strictEqual(F.strategy(rk, { grow: "ncoop", until: 2030, maxHomes: 2 }, 2
 // Vacancy cuts a bought home's rent.
 const vac = function (v) { return F.strategy(Object.assign({}, rk, { risk: null, vacancy: v }), { grow: "ncoop", until: 2030 }, 2030).years[0].income; };
 assert.ok(Math.abs(vac(0) - vac(0.1) - 1200 * 12 * 0.1) < 1e-6);
+// DSCR sizing: $1,000 rent, 40% costs, 1.25 coverage at 7.25%/20yr carries about $56k, so ~$19k of a $75k all-in stays in.
+const dsc = F.strategy(Object.assign({}, S0, { cash: 60000, buy: Object.assign({}, F.RULES.BUY, { price: 100000, rent: 1000, opexPct: 0.4 }), ncoop: { ltv: 0.75, bridge: 0.3, perYear: 1, dscr: 1.25 } }), { grow: "ncoop", until: 2027 }, 2027);
+const dl = dsc.loans.filter(function (l) { return l.bought; })[0], carry = 1000 * 12 * 0.6 / 1.25 / (F.pmt(1, 0.0725, 240) * 12);
+assert.ok(Math.abs(dl.start - carry) < 1 && Math.abs(dsc.years[0].ev.project - (75000 - carry)) < 1);
+// Separate tax and insurance growth: 10% insurance growth on $1,000 costs $100 more the next year.
+const ti = function (g) { return F.strategy(Object.assign({}, S0, { ins: 1000, insGrowth: g }), { grow: "none" }, 2028).years[1].noi; };
+assert.ok(Math.abs(ti(0) - ti(0.1) - 100) < 1e-6);
+// Cash in the bank earns cashRate; a reset reprices a note and re-amortizes it over what's left.
+assert.ok(Math.abs(F.strategy(Object.assign({}, S0, { cash: 10000, cashRate: 0.04 }), { grow: "none", keepUntil: 2027 }, 2027).years[0].freeCash - coast.years[0].freeCash - 400) < 1e-6);
+const rs = F.strategy(Object.assign({}, S0, { resetRate: 0.09, loans: [{ name: "Note", balance: 100000, rate: 0.06, payment: F.pmt(100000, 0.06, 240), months: 240, resets: [2028] }] }), { grow: "none" }, 2028);
+assert.ok(rs.loans[0].rate === 0.09 && rs.years[1].debtService > rs.years[0].debtService);
+// Avalanche order pays the 8% owner loan first; keepOwner leaves it alone; a rent bump raises income.
+assert.strictEqual(F.strategy(S0, { grow: "paydown", until: 2045, order: "rate" }, 2027).years[0].ev.extra[0].name, "Owner");
+assert.ok(F.strategy(S0, { grow: "paydown", until: 2045, keepOwner: true }, 2030).loans[1].balance === 50000);
+assert.ok(Math.abs(F.strategy(S0, { grow: "none", bump: 0.05 }, 2027).years[0].noi - coast.years[0].noi - 2000) < 1e-6);
 console.log("finance tests: all passed");

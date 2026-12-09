@@ -2771,7 +2771,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-08i"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-08j"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -2914,9 +2914,130 @@
     var R = F.returns(d.properties || {}, hold, months, insYtd, new Date(), rentBy);
     var bs = d.balances || [], b = bs[bs.length - 1];
     var bsheet = d.balanceSheet || { rows: [] };
-    return { vals: vals, R: R, order: F.payoffOrder(R.homes, bsheet.rows), BS: F.balanceSheet(bsheet, R.homes, b ? b.amount : null), bsUrl: bsheet.url || "#", bsErr: bsheet.error, bsRows: bsheet.rows, res: F.reserves(b ? b.amount : null, monthly, doors), months: months, monthly: monthly, doors: doors,
+    // Shared costs: the P&L's General Business column (Innago, tax prep, legal…) less the insurance spread over the homes above.
+    var P = d.properties || {}, gb = (P.names || []).findIndex(function (n) { return /general business/i.test(n); });
+    var overhead = gb >= 0 && months > 0 ? Math.max(0, ((P.costs || [])[gb] || 0) - insYtd) * 12 / months : 0;
+    return { overhead: overhead, rentBy: rentBy, vals: vals, R: R, order: F.payoffOrder(R.homes, bsheet.rows), BS: F.balanceSheet(bsheet, R.homes, b ? b.amount : null), bsUrl: bsheet.url || "#", bsErr: bsheet.error, bsRows: bsheet.rows, res: F.reserves(b ? b.amount : null, monthly, doors), months: months, monthly: monthly, doors: doors,
       url: hold.url || (d.sheet && d.sheet.url) || "#", err: hold.error, cashAge: b ? Math.round((new Date() - parseDate(b.asOf)) / 864e5) : null };
   }
+
+  // ----- Plan to 50: the answer, the options, this year's moves, the payoff queue, rents vs market, the deal checker -----
+  // Built on the same math as Strategy to 50 (FundFinance.strategy), run per loan, under a bad, base and good case.
+  var PLAN_UNITS = [];
+  var PLAN_CASES = [
+    ["Bad case", function (st) { return { rent: 2, ins: 8, cost: 4, value: 2, reset: st.resetRate + 1.5 }; }],
+    ["Base case", function (st) { return { rent: st.rent, ins: st.insGrowth, cost: st.cost, value: st.value, reset: st.resetRate }; }],
+    ["Good case", function (st) { return { rent: 4, ins: 3, cost: 3, value: 4, reset: st.resetRate - 0.75 }; }],
+  ];
+  // Rent vs market by home, from Owner Properties' Market rent column (a whole home's rent a month, all its units).
+  function planRents(FIN) {
+    var byId = {}; (PLAN_UNITS || []).forEach(function (u) { byId[u.id] = u; });
+    var rentBy = FIN.rentBy || {};
+    return FIN.R.homes.map(function (x) {
+      var us = (x.units || []).map(function (id) { return byId[id]; }).filter(Boolean);
+      var now = (x.units || []).reduce(function (a, id) { return a + (rentBy[id] || 0); }, 0);
+      var ends = us.map(function (u) { return u.leaseEnds === "month-to-month" ? "0000" : u.leaseEnds || ""; }).filter(Boolean).sort()[0] || "";
+      return { name: x.name, now: now, market: x.marketRent || null, gap: x.marketRent && now ? x.marketRent - now : null, ends: ends };
+    });
+  }
+  function planOptions(FIN) {
+    var st = STRAT, T = F.RULES.TARGET_YEAR, rents = planRents(FIN);
+    var have = rents.filter(function (r) { return r.gap != null; }), gapSum = have.reduce(function (a, r) { return a + Math.max(0, r.gap); }, 0), nowSum = have.reduce(function (a, r) { return a + r.now; }, 0);
+    // Market rents on the sheet set the raise; without them the slider does.
+    var bump = have.length >= 3 && nowSum ? gapSum / nowSum : st.mktBump / 100;
+    var base = { order: "rate", keepOwner: !!st.keepOwner, until: T, keepUntil: T };
+    return { bump: bump, fromSheet: have.length >= 3, list: [
+      { key: "pay", name: "Pay down", say: "Reserve first, then every spare dollar to the highest-rate loan.", plan: Object.assign({ grow: "paydown" }, base) },
+      { key: "rent", name: "Pay down + rents to market", say: "Same, and raise each home to market (" + pct1(bump) + " more rent) at renewal.", plan: Object.assign({ grow: "paydown", bump: bump }, base) },
+      { key: "brrrr", name: "Pay down + buy, fix, refi", say: "Same, plus one buy-fix-refi " + (st.perYear >= 1 ? st.perYear + " a year" : "every " + (1 / st.perYear) + " years") + " when the checker passes; some cash stays in each.", plan: Object.assign({ grow: "ncoop" }, base) },
+      { key: "coast", name: "Coast", say: "Make the normal payments and let cash pile up in the bank.", plan: { grow: "none", keepUntil: T } },
+    ] };
+  }
+  function planRun(FIN, plan, cs) {
+    var s = stratInput(FIN); if (!s) return null;
+    var T = F.RULES.TARGET_YEAR, d = Math.pow(1.03, T - s.year);
+    var x = Object.assign({}, s, { rentGrowth: cs.rent / 100, insGrowth: cs.ins / 100, costGrowth: cs.cost / 100, appreciation: cs.value / 100, taxGrowth: cs.value / 100, resetRate: cs.reset / 100 });
+    var r = F.strategy(x, plan, T + 15), at = r.years.filter(function (y) { return y.year === T; })[0];
+    // Debt-free: every loan we're paying off is gone (Sam's loans count unless we're keeping them in).
+    var keep = plan.keepOwner;
+    var free = null;
+    r.years.forEach(function (y) { if (free == null && y.debt - (keep ? s.loans.filter(function (l) { return !l.payment; }).reduce(function (a, l) { return a + l.balance; }, 0) : 0) < 1) free = y.year; });
+    return { each: at.freeCash / 24 / d, free: free, at: at, r: r, d: d };
+  }
+  function planOut() {
+    var FIN = STRAT_FIN; if (!FIN || !stratInput(FIN)) return '<p class="m">Needs loan balances and rates on Owner Properties.</p>';
+    var st = STRAT, goal = st.target, O = planOptions(FIN), cases = PLAN_CASES.map(function (c) { return c[1](st); });
+    var res = O.list.map(function (o) { return cases.map(function (cs) { return planRun(FIN, o.plan, cs); }); });
+    var baseI = 1, hits = O.list.map(function (o, i) { return res[i][baseI].each >= goal; });
+    var pick = -1; O.list.forEach(function (o, i) { if (hits[i] && (pick < 0 || (res[i][baseI].free || 9999) < (res[pick][baseI].free || 9999))) pick = i; });
+    var near = pick >= 0 ? pick : res.reduce(function (b, r, i) { return r[baseI].each > res[b][baseI].each ? i : b; }, 0), R0 = res[near][baseI];
+    var say = pick >= 0 ? "<b>" + esc(O.list[pick].name) + "</b> gets each of us <b>" + money(Math.round(R0.each)) + "/mo at 50</b> (goal " + money(goal) + ") on base assumptions" + (R0.free ? ", and the Fund is debt-free in " + R0.free : "") + "."
+      : "<b>No option reaches " + money(goal) + "/mo each at 50</b> on base assumptions. Closest: <b>" + esc(O.list[near].name) + "</b>, " + money(Math.round(R0.each)) + "/mo each" + (R0.free ? "; debt-free in " + R0.free : "") + ".";
+    var fmt = function (r) { return '<span class="pv' + (r.each >= goal ? " ok" : "") + '">' + (r.each < 0 ? "−" : "") + money(Math.abs(Math.round(r.each))) + "/mo</span>" + '<span class="m">' + (r.free ? "debt-free " + r.free : "debt after " + (F.RULES.TARGET_YEAR + 15)) + "</span>"; };
+    var h = '<p class="pl-say">' + say + "</p>" +
+      '<section class="kpis k3">' + kpi("Each of us at 50", money(Math.round(R0.each)) + "/mo", "today's dollars · " + esc(O.list[near].name)) + kpi("Debt-free", R0.free ? String(R0.free) : "after " + (F.RULES.TARGET_YEAR + 15), STRAT.keepOwner ? "every bank loan (Sam's kept in)" : "every loan, Sam's too") + kpi("Cash we can use now", money(Math.max(0, FIN.res.free || 0)), "above the " + money(FIN.res.target) + " reserve") + "</section>";
+    h += '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>Option</th>' + PLAN_CASES.map(function (c, i) { return "<th>" + c[0] + '<span class="m">' + (i === 1 ? "your settings" : "rent " + cases[i].rent + "%, ins " + cases[i].ins + "%") + "</span></th>"; }).join("") + "</tr></thead><tbody>" +
+      O.list.map(function (o, i) { return '<tr' + (i === near ? ' class="on"' : "") + '><td><b>' + esc(o.name) + "</b>" + (hits[i] ? ' <span class="pill pos">hits goal</span>' : "") + '<br><span class="m">' + o.say + "</span></td>" + res[i].map(function (r) { return "<td>" + fmt(r) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div>" +
+      '<p class="m">Each of us a month at 50, in today\'s dollars, after every loan payment, repairs, vacancy and risk; nothing paid out before. Green meets the ' + money(goal) + " goal. " +
+      (O.fromSheet ? "Rents to market uses the Market rent column on Owner Properties." : "Rents to market uses the slider until Market rent is filled in on Owner Properties.") + "</p>";
+    return h;
+  }
+  function planCard(FIN, units) {
+    var s = stratInput(FIN), st = STRAT;
+    var ctl = function (k) { var c = STRAT_IN.filter(function (x) { return x[0] === k; })[0]; return '<label class="st-in"><span>' + c[1] + ' <b data-st-out="' + k + '">' + stratFmt(c, st[k]) + '</b></span><input type="range" data-st="' + k + '" min="' + c[2] + '" max="' + c[3] + '" step="' + c[4] + '" value="' + st[k] + '"></label>'; };
+    var h = '<section class="card grow" id="planCard"><h2>The plan to 50</h2><p class="sub">Where each option leaves us in ' + F.RULES.TARGET_YEAR + ", the year Sam turns 50, with today's homes, loans and cash.</p>" +
+      '<div id="planOut">' + planOut() + "</div>" +
+      '<div class="st-grid pl-ctl">' + ctl("rent") + ctl("insGrowth") + ctl("resetRate") + ctl("perYear") + (planOptions(FIN).fromSheet ? "" : ctl("mktBump")) +
+      '<label class="st-in st-chk"><span><input type="checkbox" data-st="keepOwner"' + (st.keepOwner ? " checked" : "") + "> Keep Sam's loans in (paid interest only)</span><span class=\"m\">Off: they're paid off first, since they cost the most.</span></label></div></section>";
+    if (!s) return h;
+    // This year: three moves.
+    var queue = s.loans.slice().sort(function (a, b) { return b.rate - a.rate || a.balance - b.balance; });
+    var target = queue.filter(function (l) { return !(st.keepOwner && !l.payment); })[0];
+    var rents = planRents(FIN).filter(function (r) { return r.gap > 0; }).sort(function (a, b) { return (a.ends || "9") < (b.ends || "9") ? -1 : 1; });
+    var noMkt = planRents(FIN).every(function (r) { return r.market == null; });
+    var free = Math.max(0, FIN.res.free || 0);
+    h += '<section class="card grow"><h2>This year</h2><ol class="plan">' +
+      "<li><b>Sweep spare cash to " + (target ? esc(target.name) + " (" + pct1(target.rate) + ")" : "the highest-rate loan") + ".</b> " + (free ? money(free) + " is above the reserve today; send it, then each month's profit." : "Refill the reserve first, then each month's profit.") + "</li>" +
+      "<li><b>Raise rents to market at renewal.</b> " + (noMkt ? "Fill in Market rent for each home on Owner Properties (Zillow rent estimate or current listings) so this list can rank them." : rents.length ? rents.slice(0, 3).map(function (r) { return esc(r.name) + " +" + money(r.gap) + (r.ends ? (r.ends === "0000" ? " (month-to-month)" : " (" + fmtDate(parseDate(r.ends)) + ")") : ""); }).join(", ") + "." : "Every home is at or above market.") + "</li>" +
+      "<li><b>Buy, fix, refi only when the checker below passes.</b> No flips unless it's $30k+ after every carrying cost.</li></ol></section>";
+    // Payoff queue.
+    var yNow = new Date().getFullYear();
+    h += '<section class="card grow"><h2>Payoff queue</h2><p class="sub">Highest rate first. Paying a loan off frees its payment for good; the 3–4% notes go last.</p><div class="tbl-wrap"><table class="fin-t"><thead><tr><th>#</th><th>Loan</th><th>Rate</th><th>Owed</th><th>Payment</th><th>Frees per $1k paid</th><th>Matures</th><th>Reprices</th></tr></thead><tbody>' +
+      queue.map(function (l, i) {
+        var kept = st.keepOwner && !l.payment, pay = l.payment || l.balance * l.rate / 12;
+        return '<tr' + (kept ? ' class="kept"' : "") + "><td>" + (kept ? "—" : i + 1) + "</td><td>" + esc(l.name) + (kept ? ' <span class="m">kept in</span>' : "") + "</td><td>" + pct1(l.rate) + "</td><td>" + money(l.balance) + "</td><td>" + money(pay) + (l.payment ? "" : ' <span class="m">interest</span>') + "</td><td>" + money(pay / l.balance * 1000, true) + "/mo</td><td>" + (l.months ? yNow + Math.round(l.months / 12) : "—") + "</td><td>" + (l.resets && l.resets.length ? '<span class="neg-t">' + l.resets[0] + "</span>" : l.payment ? "fixed" : "—") + "</td></tr>";
+      }).join("") + '</tbody></table></div><p class="m">Reprices: Bippus\'s 20-year commercial notes reset every 5 years to the 5-year FHLB rate + 3%; the year shown is worked out from the maturity, so confirm it on each note. The plan assumes ' + st.resetRate + "% after a reset.</p></section>";
+    // Rent vs market.
+    var rr = planRents(FIN);
+    h += '<section class="card grow"><h2>Rent vs market</h2><p class="sub">Each home\'s rent today against the Market rent column on Owner Properties, soonest renewal first.</p><div class="tbl-wrap"><table class="fin-t"><thead><tr><th>Home</th><th>Rent now</th><th>Market</th><th>Gap</th><th>Renewal</th></tr></thead><tbody>' +
+      rr.slice().sort(function (a, b) { return (a.ends || "9") < (b.ends || "9") ? -1 : 1; }).map(function (r) {
+        return "<tr><td>" + esc(r.name) + "</td><td>" + (r.now ? money(r.now) : "—") + "</td><td>" + (r.market ? money(r.market) : '<span class="m">add on sheet</span>') + "</td><td>" + (r.gap == null ? "—" : r.gap > 0 ? '<b class="pos-t">+' + money(r.gap) + "</b>" : money(r.gap)) + "</td><td>" + (r.ends === "0000" ? "Month-to-month" : r.ends ? fmtDate(parseDate(r.ends)) : "—") + "</td></tr>";
+      }).join("") + "</tbody></table></div></section>";
+    // Deal checker.
+    h += '<section class="card grow" id="ckCard"><h2>Buy, fix, refi checker</h2><p class="sub">Does a deal pass? The bank lends the lower of 75% of the fixed-up value and what the rent carries at 1.25× coverage (40% of rent to costs, ' + st.buyRate + "% over " + F.RULES.BUY.years + ' years).</p><div class="st-grid">' +
+      [["ckValue", "Value once fixed up", 40000, 400000, 2500, "$"], ["ckAllIn", "Everything in: price, rehab, closing, holding", 20000, 300000, 2500, "$"], ["ckRent", "Rent", 500, 3500, 25, "$/mo"]].map(function (c) {
+        return '<label class="st-in"><span>' + c[1] + ' <b data-ck-out="' + c[0] + '">' + stratFmt(c, st[c[0]]) + '</b></span><input type="range" data-ck="' + c[0] + '" min="' + c[2] + '" max="' + c[3] + '" step="' + c[4] + '" value="' + st[c[0]] + '"></label>';
+      }).join("") + '</div><div id="ckOut">' + ckOut() + "</div></section>";
+    return h;
+  }
+  function ckOut() {
+    var st = STRAT, FIN = STRAT_FIN, B = F.RULES.BUY, rate = st.buyRate / 100, n = B.years * 12;
+    var noi = st.ckRent * 12 * (1 - st.vacancy / 100) * (1 - B.opexPct), byLtv = st.ckValue * 0.75, byRent = noi / F.RULES.NCOOP.dscr / (F.pmt(1, rate, n) * 12);
+    var loan = Math.min(byLtv, byRent), left = Math.max(0, st.ckAllIn - loan), back = Math.max(0, loan - st.ckAllIn), flow = noi / 12 - F.pmt(loan, rate, n);
+    var free = FIN ? Math.max(0, FIN.res.free || 0) : 0, cov = noi / (F.pmt(byLtv, rate, n) * 12);
+    var fails = [];
+    if (left > 35000) fails.push("leaves " + money(left) + " in (limit $35,000)");
+    if (left > free) fails.push("needs " + money(left) + " but only " + money(free) + " is above the reserve");
+    if (flow < 0) fails.push("loses " + money(-flow) + " a month");
+    return '<p class="ck-v ' + (fails.length ? "neg" : "pos") + '">' + (fails.length ? "Fails: " + fails.join("; ") + "." : "Passes" + (left ? ": " + money(left) + " stays in, " : ": all our cash comes back" + (back ? " plus " + money(back) : "") + ", ") + money(flow) + "/mo cash flow after the loan.") + "</p>" +
+      '<section class="kpis k4">' + kpi("Refi loan", money(loan), byRent < byLtv ? "capped by what the rent carries" : "75% of value") + kpi("Cash left in", money(left), "of " + money(st.ckAllIn) + " in") + kpi("Cash flow", money(flow) + "/mo", "after the loan, " + Math.round(B.opexPct * 100) + "% costs, " + st.vacancy + "% vacancy") + kpi("Coverage at 75%", x2(cov), "bank wants 1.25×") + "</section>";
+  }
+  document.addEventListener("input", function (e) {
+    var k = e.target.getAttribute && e.target.getAttribute("data-ck"); if (!k) return;
+    STRAT[k] = +e.target.value; var o = document.querySelector('[data-ck-out="' + k + '"]'); if (o) o.textContent = k === "ckRent" ? money(STRAT[k]) + "/mo" : money(STRAT[k]);
+    var out = $("ckOut"); if (out) out.innerHTML = ckOut(); stratSave();
+  });
+  document.addEventListener("toggle", function (e) { if (e.target.id === "growAdv") { STRAT.advOpen = e.target.open; stratSave(); if (e.target.open) scDraw(); } }, true);
 
   // ----- Growth tab -----
   function growthCards(d, FIN, units) {
@@ -2930,7 +3051,9 @@
     var pull = FIN.R.homes.reduce(function (a, x) { var v = FIN.vals[x.name]; var base = fview.value === "appraisal" ? x.value : v && v.low; return a + (base != null && x.balance != null ? Math.max(0, base * 0.75 - x.balance) : 0); }, 0);
     var m2m = units.filter(function (u) { return u.leaseEnds === "month-to-month"; });
     var top = FIN.order[0];
-    var h = '<section class="card grow"><h2>Where we stand</h2><p class="sub">Live from the P&amp;L, Owner Properties and the cash balance.</p><section class="kpis k3">' +
+    STRAT_FIN = FIN; PLAN_UNITS = units;
+    var h = planCard(FIN, units) + '<details class="adv" id="growAdv"' + (STRAT.advOpen ? " open" : "") + '><summary>Advanced: plan explorer, scenarios, house rankings, habits, connections</summary>' +
+      '<section class="card grow"><h2>Where we stand</h2><p class="sub">Live from the P&amp;L, Owner Properties and the cash balance.</p><section class="kpis k3">' +
       kpi("Free cash", money(free), "after the reserve on Money") +
       kpi("No-cash-out buys at once", String(Math.floor(free / bridge)), "each needs about " + money(bridge) + " to carry purchase + rehab until the refi") +
       kpi("Borrowable equity", money(pull), "cash-out up to 75% of the lower value per home (comps or grown appraisal)") +
@@ -2948,12 +3071,11 @@
           " costing about " + money(hot.reduce(function (a, o) { return a + o.interestPerMonth; }, 0)) + " a month in interest. Nothing we could buy beats a sure " + pct1(hot[hot.length - 1].rate) + ". Update the balances on the Owner Balance Sheet tab once they're paid.</li>";
       })() +
       "<li><b>Hold the reserve first.</b> Keep " + money(rs.target) + " in the bank. Right now " + (rs.free >= 0 ? money(rs.free) + " is free above it." : "we're " + money(-rs.free) + " short; refill before buying.") + "</li>" +
-      "<li><b>Raise rent at renewal.</b> " + m2m.length + " unit" + (m2m.length === 1 ? " is" : "s are") + " month-to-month (" + esc(m2m.map(function (u) { return u.name; }).join(", ")) + "). Offer 12-month leases at market rent; check market rent with the On market rental read before each renewal.</li>" +
-      "<li><b>Grow by buying with no cash out of pocket, one house at a time (buy under value, rehab, refi).</b> Free cash above the reserve is a revolving fund: it carries a house's purchase and rehab until the refi, then comes back. Buy only when everything in (price, closing, rehab, holding, refi costs) is at or under " + Math.round(F.RULES.NCOOP.ltv * 100) + "% of what it will appraise at once fixed; the deal's \"pull our cash back out\" box gives that price. Wholesaler and on-market leads both count; same buy box. Today's free cash carries " + Math.floor(free / bridge) + " at once. Expect thin cash flow at first (the new loan is " + Math.round(F.RULES.NCOOP.ltv * 100) + "% of value); rent growth and pay-down make it.</li>" +
-      "<li><b>No 25%-down buys.</b> A down payment left in a house earns about " + pct1(dpCoc) + " a year in cash flow, less than " + (top && top.rate != null ? "the " + pct1(top.rate) + " we save paying down " + esc(top.name) : "paying down our highest-rate loan") + ". Strategy to 50 shows it ranks last.</li>" +
-      "<li><b>Flips only as the exit or a clear win, never the plan.</b> Do one when the bid shows $30k+ profit after every carrying cost and a sale within 6 months, or when a no-cash-out house won't appraise. A flip's profit goes where business profit goes (next step), not to down payments.</li>" +
-      "<li><b>Business profit: reserve first, then the loans.</b> Each month's profit refills the reserve, then goes to " + (top ? esc(top.name) : "the highest-rate loan") + " (or whichever frees the most monthly payment). Sam's loans stay in with interest paid monthly; they're what lets us front the next purchase. No dividends or payouts to us " + (STRAT.payFrom > F.RULES.TARGET_YEAR ? "before 50" : "until " + STRAT.payFrom) + " (set under <i>Change the assumptions</i>).</li>" +
-      "<li><b>The goal: " + money(STRAT.target) + "/mo each at 50, in today's dollars.</b> Strategy to 50 ranks every plan by whether it gets there, then by how much it pays us before 50. Change the goal under <i>Change the assumptions</i>.</li>" +
+      "<li><b>Sweep spare cash to the highest-rate loan.</b> After the reserve, every spare dollar goes to the loan at the top of the payoff queue (" + (top ? esc(top.name) : "the highest-rate loan") + (STRAT.keepOwner ? "; Sam's loans stay in, paid interest monthly" : "; Sam's loans first, since they cost the most") + "). The 3–4% notes go last.</li>" +
+      "<li><b>Rents to market at every renewal.</b> " + (m2m.length ? m2m.length + " unit" + (m2m.length === 1 ? " is" : "s are") + " month-to-month (" + esc(m2m.map(function (u) { return u.name; }).join(", ")) + "): offer 12-month leases at market. " : "") + "Rent vs market on the plan card is the list.</li>" +
+      "<li><b>Buy, fix, refi only when the deal checker passes.</b> The bank sizes the refi by what the rent carries, so expect some cash to stay in; pass on anything that leaves more than $35k in or uses the reserve.</li>" +
+      "<li><b>No flips unless it's a clear win.</b> $30k+ profit after every carrying cost and a sale within 6 months, or the exit for a refi that won't appraise.</li>" +
+      "<li><b>No payouts to us " + (STRAT.payFrom > F.RULES.TARGET_YEAR ? "before 50" : "until " + STRAT.payFrom) + ".</b> Everything goes back into the business; the goal is " + money(STRAT.target) + "/mo each at 50, in today's dollars.</li>" +
       "<li><b>Third-party management under Joe's brokerage.</b> Start with 3–5 doors from owners who've already asked. Typical Fort Wayne terms run 8–10% of collected rent plus a leasing fee; 10 doors at $1,200 is roughly $1,000–1,200 a month. Before the first client: the operating agreement with Joe's brokerage, a separate trust account for their rent and deposits, a written management agreement, liability/E&amp;O coverage, and separate books (a client tab, never mixed with the Fund's P&amp;L). Then bring back the parked owners page.</li>" +
       '</ol><p class="m">Not financial or legal advice. Check the brokerage setup and trust-account rules with Joe and an Indiana attorney.</p></section>';
 
@@ -2978,19 +3100,22 @@
     h += '<section class="card grow"><h2>Good habits</h2><p class="sub">Most important first. Checked off from your own data where the portal can tell.</p><ul class="habits">' + items.map(function (it) {
       return '<li><span class="dot ' + (it[0] ? "pos" : "mid") + '"></span><span><b>' + it[1] + "</b>" + (it[3] ? ' <span class="pill plain">in the portal</span>' : "") + '<br><span class="m">' + it[2] + "</span></span></li>";
     }).join("") + "</ul></section>";
-    return h + healthCard();
+    return h + healthCard() + "</details>";
   }
 
   // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
   // assumptions on sliders. The controls render once; moving one redraws only the results (#stratOut) and the house map.
-  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041, vacancy: 5, portRisk: 1000, portClimb: 5, projOver: 25, projLeft: 20000, projTheft: 5, projLoss: 30000 };
+  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041, vacancy: 5, portRisk: 1000, portClimb: 5, projOver: 25, projLeft: 20000, projTheft: 5, projLoss: 30000,
+    insGrowth: 5, cashRate: 3.5, resetRate: 7.25, mktBump: 3, keepOwner: false, ckValue: 155000, ckAllIn: 103000, ckRent: 1400 };
   var STRAT = Object.assign({ goal: "target", refiYear: 0, pick: "", hsort: "score" }, STRAT0), STRAT_FIN = null;
   try { Object.assign(STRAT, JSON.parse(localStorage.getItem("stratView")) || {}); } catch (e) {}
   var STRAT_IN = [
     ["rent", "Rent growth", 0, 6, 0.25, "%/yr"], ["value", "Home values", 0, 6, 0.25, "%/yr"], ["cost", "Cost growth", 1, 7, 0.25, "%/yr"],
+    ["insGrowth", "Insurance growth", 0, 15, 0.5, "%/yr"], ["resetRate", "Rate when Bippus notes reset", 5, 11, 0.125, "%"], ["cashRate", "Cash in the bank earns", 0, 6, 0.25, "%/yr"],
+    ["mktBump", "Rents to market: raise", 0, 15, 0.5, "% of rent"],
     ["repairs", "Extra repairs set-aside", 0, 12, 0.5, "% of rent"], ["vacancy", "Vacancy and turnover", 0, 15, 0.5, "% of rent"], ["draw", "We take out each year", 0, 60000, 2500, "$"],
     ["buyRate", "Loan rate on a new buy", 4, 9.5, 0.125, "%"], ["buyPrice", "New buy: value once fixed up", 60000, 250000, 5000, "$"], ["buyRent", "New buy: rent", 800, 2500, 25, "$/mo"],
-    ["target", "Goal at 50, each of us (today's dollars)", 1000, 15000, 500, "$/mo"], ["perYear", "No-cash-out buys a year", 0, 2, 0.5, "homes/yr"], ["flip", "Flip profit a year", 0, 60000, 2500, "$"],
+    ["target", "Goal at 50, each of us (today's dollars)", 1000, 15000, 500, "$/mo"], ["perYear", "Buy-fix-refis a year", 0, 2, 0.5, "homes/yr"], ["flip", "Flip profit a year", 0, 60000, 2500, "$"],
     ["payFrom", "Start paying us out", 2027, 2041, 1, "yr"],
     ["portRisk", "Portfolio risk + hassle, per home (all homes)", 0, 5000, 100, "$/yr"], ["portClimb", "…rises for every home with each one we add", 0, 20, 1, "%"],
     ["projOver", "Project: chance it leaves cash in", 0, 100, 5, "%"], ["projLeft", "…cash left in when it does", 0, 60000, 2500, "$"],
@@ -3002,14 +3127,23 @@
   function stratInput(FIN) {
     var Rl = F.RULES, t = FIN.R.total, now = new Date(), y0 = now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0);
     var loans = FIN.R.homes.filter(function (x) { return x.balance > 0 && x.rate != null; })
-      .map(function (x) { return { name: x.name, balance: x.balance, rate: x.rate, payment: x.payment, months: x.monthsLeft }; })
+      .map(function (x) {
+        // A note with 20 years or less left is one of Bippus's commercial notes: it reprices every 5 years from its start.
+        var matY = now.getFullYear() + Math.round((x.monthsLeft || 0) / 12), resets = [];
+        if (x.monthsLeft && x.monthsLeft <= 240) for (var k = 1; k < 4; k++) { var ry = matY - 20 + Rl.RESET.every * k; if (ry >= y0) resets.push(ry); }
+        return { name: x.name, balance: x.balance, rate: x.rate, payment: x.payment, months: x.monthsLeft, resets: resets };
+      })
       .concat((FIN.bsRows || []).filter(function (r) { return r.kind === "debt" && r.amount > 0 && r.rate != null; })
         .map(function (r) { return { name: r.item, balance: r.amount, rate: r.rate, payment: 0 }; }));
     if (!t.income || !loans.length) return null;
     var st = STRAT;
     // Rent: every unit's current rent for a full year, less the vacancy we expect (this year's actual is shown on the slider).
     var roll = t.income + (t.vacancy || 0), income = roll ? roll * (1 - st.vacancy / 100) : t.income;
-    return { year: y0, income: income, vacancy: st.vacancy / 100, opex: t.income - t.noi + income * st.repairs / 100, cash: Math.max(0, FIN.res.free || 0), loans: loans, value: t.value,
+    // Tax and insurance come out of opex so they can grow at their own rates; shared costs (General Business, less the
+    // insurance already spread over the homes) go back in.
+    var tax = FIN.R.homes.reduce(function (a, x) { return a + (x.tax || 0); }, 0), ins = FIN.R.homes.reduce(function (a, x) { return a + (x.insurance || 0); }, 0);
+    return { year: y0, income: income, vacancy: st.vacancy / 100, opex: t.income - t.noi - tax - ins + (FIN.overhead || 0) + income * st.repairs / 100,
+      tax: tax, ins: ins, taxGrowth: st.value / 100, insGrowth: st.insGrowth / 100, cashRate: st.cashRate / 100, resetRate: st.resetRate / 100, cash: Math.max(0, FIN.res.free || 0), loans: loans, value: t.value,
       rentGrowth: st.rent / 100, costGrowth: st.cost / 100, appreciation: st.value / 100,
       buy: Object.assign({}, Rl.BUY, { rate: st.buyRate / 100, price: st.buyPrice, rent: st.buyRent }), flip: st.flip, ncoop: Object.assign({}, Rl.NCOOP, { perYear: st.perYear }), risk: { perHome: st.portRisk, climb: st.portClimb / 100, homes0: FIN.R.homes.length },
       project: { overPct: st.projOver / 100, overAmt: st.projLeft, theftPct: st.projTheft / 100, theftAmt: st.projLoss },
@@ -3354,13 +3488,15 @@
     STRAT.hpreset = t.getAttribute("data-heat-preset"); STRAT.hw = null; STRAT.hsort = "score"; heatRedraw();
   });
   document.addEventListener("toggle", function (e) { if (e.target.hasAttribute && e.target.hasAttribute("data-heat-open")) { STRAT.hwOpen = e.target.open; stratSave(); } }, true);
-  function stratRedraw() { stratSave(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); scDraw(); }
+  function stratRedraw() { stratSave(); var pl = $("planOut"); if (pl) pl.innerHTML = planOut(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); scDraw(); }
   document.addEventListener("input", function (e) {
     var k = e.target.getAttribute && e.target.getAttribute("data-st");
     if (!k || !STRAT_FIN) return;
     STRAT[k] = e.target.type === "checkbox" ? e.target.checked : +e.target.value;
-    var c = STRAT_IN.filter(function (x) { return x[0] === k; })[0], lab = document.querySelector('[data-st-out="' + k + '"]');
-    if (c && lab) lab.textContent = stratFmt(c, STRAT[k]);
+    var c = STRAT_IN.filter(function (x) { return x[0] === k; })[0];
+    // The same setting can sit in the plan card and under Advanced: keep every copy in step.
+    [].forEach.call(document.querySelectorAll('[data-st-out="' + k + '"]'), function (lab) { if (c) lab.textContent = stratFmt(c, STRAT[k]); });
+    [].forEach.call(document.querySelectorAll('[data-st="' + k + '"]'), function (el) { if (el !== e.target) { if (el.type === "checkbox") el.checked = !!STRAT[k]; else el.value = STRAT[k]; } });
     stratRedraw();
   });
   document.addEventListener("toggle", function (e) { if (e.target.hasAttribute && e.target.hasAttribute("data-st-open")) { STRAT.open = e.target.open; stratSave(); } }, true);
