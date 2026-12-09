@@ -168,4 +168,16 @@ assert.ok(rf.years[1].debtService < coast.years[1].debtService && rf.loans[1].ra
 // plans(): every plan scored; the "income" goal puts the most income in the target year first.
 const PL = F.plans(S0, 2040, "income", 0);
 assert.ok(PL.length > 20 && PL.every(function (p, i) { return i === 0 || p.score <= PL[i - 1].score; }) && PL[0].score === PL[0].atT.freeCash);
+// No cash out of pocket: the home's loan is 75% of its value, no cash is spent on it, and the pace holds (one every 2 years).
+const nc = F.strategy(Object.assign({}, S0, { cash: 50000, buy: Object.assign({}, F.RULES.BUY, { price: 100000, rent: 1200 }) }), { grow: "ncoop", until: 2030 }, 2030);
+const ncHome = nc.loans.filter(function (l) { return l.bought; });
+assert.ok(ncHome.length === 2 && Math.abs(ncHome[0].start - 75000) < 1 && nc.years[0].ev.buys === 1 && nc.years[1].ev.buys === 0);
+assert.ok(nc.years.every(function (y) { return y.held >= 0; }));
+// Flips add their profit to cash every year.
+assert.ok(Math.abs(F.strategy(Object.assign({}, S0, { flip: 10000 }), { grow: "none" }, 2027).years[0].paidOut - coast.years[0].paidOut - 10000) < 1e-6);
+// Target goal: every plan that hits ranks above every plan that misses; among hits, the most paid out first.
+const TG = F.plans(S0, 2040, "target", 0, PL[PL.length - 1].atT.freeCash + 1);
+const firstMiss = TG.findIndex(function (p) { return !p.hits; });
+assert.ok(TG[0].hits && (firstMiss < 0 || TG.slice(firstMiss).every(function (p) { return !p.hits; })));
+assert.ok(TG.filter(function (p) { return p.hits; }).every(function (p, i, a) { return i === 0 || p.outT <= a[i - 1].outT; }));
 console.log("finance tests: all passed");
