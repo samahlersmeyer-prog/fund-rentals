@@ -3102,7 +3102,7 @@
   // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
   // assumptions on sliders. The controls render once; moving one redraws only the results (#stratOut) and the house map.
   var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041, vacancy: 5, portRisk: 1000, portClimb: 5, projOver: 25, projLeft: 20000, projTheft: 5, projLoss: 30000,
-    insGrowth: 5, cashRate: 3.5, resetRate: 7.25, mktBump: 3, keepOwner: false, ckValue: 155000, ckAllIn: 103000, ckRent: 1400 };
+    insGrowth: 5, cashRate: 3.5, resetRate: 7.25, mktBump: 3, keepOwner: true, ckValue: 155000, ckAllIn: 103000, ckRent: 1400 };
   var STRAT = Object.assign({ goal: "target", refiYear: 0, pick: "", hsort: "score" }, STRAT0), STRAT_FIN = null;
   try { Object.assign(STRAT, JSON.parse(localStorage.getItem("stratView")) || {}); } catch (e) {}
   var STRAT_IN = [
