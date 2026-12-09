@@ -2983,12 +2983,12 @@
 
   // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
   // assumptions on sliders. The controls render once; moving one redraws only the results (#stratOut) and the house map.
-  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041, riskPer: 2500, riskClimb: 10 };
+  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041, riskPer: 2500, riskClimb: 10, vacancy: 5 };
   var STRAT = Object.assign({ goal: "target", refiYear: 0, pick: "", hsort: "score" }, STRAT0), STRAT_FIN = null;
   try { Object.assign(STRAT, JSON.parse(localStorage.getItem("stratView")) || {}); } catch (e) {}
   var STRAT_IN = [
     ["rent", "Rent growth", 0, 6, 0.25, "%/yr"], ["value", "Home values", 0, 6, 0.25, "%/yr"], ["cost", "Cost growth", 1, 7, 0.25, "%/yr"],
-    ["repairs", "Extra repairs set-aside", 0, 12, 0.5, "% of rent"], ["draw", "We take out each year", 0, 60000, 2500, "$"],
+    ["repairs", "Extra repairs set-aside", 0, 12, 0.5, "% of rent"], ["vacancy", "Vacancy and turnover", 0, 15, 0.5, "% of rent"], ["draw", "We take out each year", 0, 60000, 2500, "$"],
     ["buyRate", "Loan rate on a new buy", 4, 9.5, 0.125, "%"], ["buyPrice", "New buy: value once fixed up", 60000, 250000, 5000, "$"], ["buyRent", "New buy: rent", 800, 2500, 25, "$/mo"],
     ["target", "Goal at 50, each of us (today's dollars)", 1000, 15000, 500, "$/mo"], ["perYear", "No-cash-out buys a year", 0, 2, 0.5, "homes/yr"], ["flip", "Flip profit a year", 0, 60000, 2500, "$"],
     ["payFrom", "Start paying us out", 2027, 2041, 1, "yr"],
@@ -3005,7 +3005,9 @@
         .map(function (r) { return { name: r.item, balance: r.amount, rate: r.rate, payment: 0 }; }));
     if (!t.income || !loans.length) return null;
     var st = STRAT;
-    return { year: y0, income: t.income, opex: t.income - t.noi + t.income * st.repairs / 100, cash: Math.max(0, FIN.res.free || 0), loans: loans, value: t.value,
+    // Rent: every unit's current rent for a full year, less the vacancy we expect (this year's actual is shown on the slider).
+    var roll = t.income + (t.vacancy || 0), income = roll ? roll * (1 - st.vacancy / 100) : t.income;
+    return { year: y0, income: income, vacancy: st.vacancy / 100, opex: t.income - t.noi + income * st.repairs / 100, cash: Math.max(0, FIN.res.free || 0), loans: loans, value: t.value,
       rentGrowth: st.rent / 100, costGrowth: st.cost / 100, appreciation: st.value / 100,
       buy: Object.assign({}, Rl.BUY, { rate: st.buyRate / 100, price: st.buyPrice, rent: st.buyRent }), flip: st.flip, ncoop: Object.assign({}, Rl.NCOOP, { perYear: st.perYear }), risk: { perHome: st.riskPer, climb: st.riskClimb / 100 },
       refi: st.refi ? { year: st.refiYear || y0 + 1, rate: st.refiRate / 100, min: st.refiRate / 100 + 0.005 } : null };
@@ -3036,7 +3038,7 @@
       '<details class="st-ctl"' + (STRAT.open ? " open" : "") + ' data-st-open><summary>Change the assumptions</summary><div class="st-grid">' + ctl +
       '<label class="st-in st-chk"><span><input type="checkbox" data-st="refi"' + (STRAT.refi ? " checked" : "") + '> Refinance loans above the new rate</span>' +
       '<span class="st-pair">to <input type="number" data-st="refiRate" min="3" max="9" step="0.125" value="' + STRAT.refiRate + '">% in <input type="number" data-st="refiYear" min="' + s.year + '" max="' + F.RULES.TARGET_YEAR + '" step="1" value="' + STRAT.refiYear + '"></span></label>' +
-      '</div><p class="m">Repairs: what\'s booked on the P&amp;L plus this share of rent for roofs, furnaces and turnovers (older homes run 8–10% all in). A new buy puts ' + Math.round(F.RULES.BUY.cashPct * 100) + "% of the price down, borrows " + Math.round(F.RULES.BUY.loanPct * 100) + "% over " + F.RULES.BUY.years + " years, and runs " + Math.round(F.RULES.BUY.opexPct * 100) + "% of rent in costs. <button type=\"button\" class=\"act\" data-st-reset>Reset</button></p></details></section>" +
+      '</div><p class="m">Vacancy: starts from every unit\'s current rent for a full year, then takes this share off' + (function () { var t = FIN.R.total, roll = t.income + (t.vacancy || 0); return roll && t.vacancy != null ? " (this year we lost about " + pct1(t.vacancy / roll) + " to empty months and late rent)" : ""; })() + '; most landlords plan on 5–8%. Repairs: what\'s booked on the P&amp;L plus this share of rent for roofs, furnaces and turnovers (older homes run 8–10% all in). A new buy puts ' + Math.round(F.RULES.BUY.cashPct * 100) + "% of the price down, borrows " + Math.round(F.RULES.BUY.loanPct * 100) + "% over " + F.RULES.BUY.years + " years, and runs " + Math.round(F.RULES.BUY.opexPct * 100) + "% of rent in costs. <button type=\"button\" class=\"act\" data-st-reset>Reset</button></p></details></section>" +
       scLab() + '<div id="houseHeat">' + houseHeat() + "</div>";
   }
   function stratFmt(c, v) { return c[5] === "yr" ? (+v > F.RULES.TARGET_YEAR ? "after 50 (everything goes back in)" : "in " + v) : c[5] === "$" ? money(+v) : c[5] === "$/mo" ? money(+v) + "/mo" : c[5] === "$/yr" ? money(+v) + "/yr" : (+v) + (c[5].charAt(0) === "%" ? c[5] : " " + c[5]); }
@@ -3106,7 +3108,7 @@
         return "<tr" + (x.year === T ? ' class="pl"' : "") + "><td>" + x.year + (x.year === T ? " (50)" : "") + "</td><td>" + money(x.freeCash) + "</td><td>" + money(x.paidOut) + "</td><td>" + go + "</td><td>" + x.ev.off.map(esc).join(", ") + "</td><td>" + money(x.debt) + "</td></tr>";
       }).join("") + "</tbody></table></div></details>";
     h += '<p class="m">What has to be true: rents +' + STRAT.rent + "%, costs +" + STRAT.cost + "%, values +" + STRAT.value + "% a year; repairs as booked plus " + STRAT.repairs +
-      "% of rent; each home we add costs " + money(STRAT.riskPer) + "/yr in risk and hassle, " + STRAT.riskClimb + "% worse per home; no income tax or management fees. A no-cash-out buy assumes the appraisal comes in; a low one leaves cash in the house. Sam's loan interest is a cost here (it's paid to Sam, on top). Owner loans and bank loans are paid down by what frees the most monthly payment per dollar. Future dollars unless noted. Not financial advice.</p>";
+      "% of rent; " + STRAT.vacancy + "% of rent lost to vacancy and turnover; each home we add costs " + money(STRAT.riskPer) + "/yr in risk and hassle, " + STRAT.riskClimb + "% worse per home; no income tax or management fees. A no-cash-out buy assumes the appraisal comes in; a low one leaves cash in the house. Sam's loan interest is a cost here (it's paid to Sam, on top). Owner loans and bank loans are paid down by what frees the most monthly payment per dollar. Future dollars unless noted. Not financial advice.</p>";
     return h;
   }
   // Free cash a year, this plan against coasting, to 60. Plain SVG, colors from the page's tokens.
