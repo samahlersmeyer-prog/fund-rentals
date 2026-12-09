@@ -2951,7 +2951,7 @@
       "<li><b>Grow by buying with no cash out of pocket, one house at a time (buy under value, rehab, refi).</b> Free cash above the reserve is a revolving fund: it carries a house's purchase and rehab until the refi, then comes back. Buy only when everything in (price, closing, rehab, holding, refi costs) is at or under " + Math.round(F.RULES.NCOOP.ltv * 100) + "% of what it will appraise at once fixed; the deal's \"pull our cash back out\" box gives that price. Wholesaler and on-market leads both count; same buy box. Today's free cash carries " + Math.floor(free / bridge) + " at once. Expect thin cash flow at first (the new loan is " + Math.round(F.RULES.NCOOP.ltv * 100) + "% of value); rent growth and pay-down make it.</li>" +
       "<li><b>No 25%-down buys.</b> A down payment left in a house earns about " + pct1(dpCoc) + " a year in cash flow, less than " + (top && top.rate != null ? "the " + pct1(top.rate) + " we save paying down " + esc(top.name) : "paying down our highest-rate loan") + ". Strategy to 50 shows it ranks last.</li>" +
       "<li><b>Flips only as the exit or a clear win, never the plan.</b> Do one when the bid shows $30k+ profit after every carrying cost and a sale within 6 months, or when a no-cash-out house won't appraise. A flip's profit goes where business profit goes (next step), not to down payments.</li>" +
-      "<li><b>Business profit: reserve first, then the loans.</b> Each month's profit refills the reserve, then goes to " + (top ? esc(top.name) : "the highest-rate loan") + " (or whichever frees the most monthly payment). Sam's loans stay in with interest paid monthly; they're what lets us front the next purchase.</li>" +
+      "<li><b>Business profit: reserve first, then the loans.</b> Each month's profit refills the reserve, then goes to " + (top ? esc(top.name) : "the highest-rate loan") + " (or whichever frees the most monthly payment). Sam's loans stay in with interest paid monthly; they're what lets us front the next purchase. No dividends or payouts to us " + (STRAT.payFrom > F.RULES.TARGET_YEAR ? "before 50" : "until " + STRAT.payFrom) + " (set under <i>Change the assumptions</i>).</li>" +
       "<li><b>The goal: " + money(STRAT.target) + "/mo each at 50, in today's dollars.</b> Strategy to 50 ranks every plan by whether it gets there, then by how much it pays us before 50. Change the goal under <i>Change the assumptions</i>.</li>" +
       "<li><b>Third-party management under Joe's brokerage.</b> Start with 3–5 doors from owners who've already asked. Typical Fort Wayne terms run 8–10% of collected rent plus a leasing fee; 10 doors at $1,200 is roughly $1,000–1,200 a month. Before the first client: the operating agreement with Joe's brokerage, a separate trust account for their rent and deposits, a written management agreement, liability/E&amp;O coverage, and separate books (a client tab, never mixed with the Fund's P&amp;L). Then bring back the parked owners page.</li>" +
       '</ol><p class="m">Not financial or legal advice. Check the brokerage setup and trust-account rules with Joe and an Indiana attorney.</p></section>';
@@ -2982,7 +2982,7 @@
 
   // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
   // assumptions on sliders. The controls render once; moving one redraws only the results (#stratOut) and the house map.
-  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0 };
+  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041 };
   var STRAT = Object.assign({ goal: "target", refiYear: 0, pick: "", hsort: "score" }, STRAT0), STRAT_FIN = null;
   try { Object.assign(STRAT, JSON.parse(localStorage.getItem("stratView")) || {}); } catch (e) {}
   var STRAT_IN = [
@@ -2990,6 +2990,7 @@
     ["repairs", "Extra repairs set-aside", 0, 12, 0.5, "% of rent"], ["draw", "We take out each year", 0, 60000, 2500, "$"],
     ["buyRate", "Loan rate on a new buy", 4, 9.5, 0.125, "%"], ["buyPrice", "New buy: value once fixed up", 60000, 250000, 5000, "$"], ["buyRent", "New buy: rent", 800, 2500, 25, "$/mo"],
     ["target", "Goal at 50, each of us (today's dollars)", 1000, 15000, 500, "$/mo"], ["perYear", "No-cash-out buys a year", 0, 2, 0.5, "homes/yr"], ["flip", "Flip profit a year", 0, 60000, 2500, "$"],
+    ["payFrom", "Start paying us out", 2027, 2041, 1, "yr"],
   ];
   // The goal slider is per owner, per month, in today's dollars; the plan math wants the Fund's free cash a year at 50.
   function stratTarget(y0) { return STRAT.target * 2 * 12 * Math.pow(1.03, F.RULES.TARGET_YEAR - y0); }
@@ -3036,11 +3037,11 @@
       '</div><p class="m">Repairs: what\'s booked on the P&amp;L plus this share of rent for roofs, furnaces and turnovers (older homes run 8–10% all in). A new buy puts ' + Math.round(F.RULES.BUY.cashPct * 100) + "% of the price down, borrows " + Math.round(F.RULES.BUY.loanPct * 100) + "% over " + F.RULES.BUY.years + " years, and runs " + Math.round(F.RULES.BUY.opexPct * 100) + "% of rent in costs. <button type=\"button\" class=\"act\" data-st-reset>Reset</button></p></details></section>" +
       '<div id="houseHeat">' + houseHeat() + "</div>";
   }
-  function stratFmt(c, v) { return c[5] === "$" ? money(+v) : c[5] === "$/mo" ? money(+v) + "/mo" : (+v) + (c[5].charAt(0) === "%" ? c[5] : " " + c[5]); }
+  function stratFmt(c, v) { return c[5] === "yr" ? (+v > F.RULES.TARGET_YEAR ? "after 50 (everything goes back in)" : "in " + v) : c[5] === "$" ? money(+v) : c[5] === "$/mo" ? money(+v) + "/mo" : (+v) + (c[5].charAt(0) === "%" ? c[5] : " " + c[5]); }
   var STRAT_RUN = null;
   function stratOut() {
     var FIN = STRAT_FIN, s = stratInput(FIN), T = F.RULES.TARGET_YEAR;
-    var P = F.plans(s, T, STRAT.goal, STRAT.draw, stratTarget(s.year)), best = P[0];
+    var P = F.plans(s, T, STRAT.goal, STRAT.draw, stratTarget(s.year), STRAT.payFrom), best = P[0];
     var find = function (fn) { return P.filter(fn)[0]; };
     var coast = find(function (o) { return o.plan.grow === "none"; });
     var cmp = [best, find(function (o) { return o.plan.grow === "paydown"; }), find(function (o) { return o.plan.grow === "buy-then-paydown"; }),
@@ -3084,7 +3085,7 @@
     h += stratChart(sel, coast, s.year, T);
     h += '<h3>Compare plans</h3><p class="m">Tap a plan to see it above.</p><div class="tbl-wrap"><table class="fin-t st-cmp"><thead><tr><th>Plan</th><th>A year at 50</th><th>Paid out before 50</th><th>Owed at 50</th><th>Equity at 50</th><th>Paid out by 60</th></tr></thead><tbody>' +
       cmp.map(function (o) {
-        return '<tr data-st-pick="' + planId(o.plan) + '" class="' + (o === sel ? "on" : "") + '" tabindex="0"><td>' + (o === best ? '<span class="pill pos">Best</span> ' : "") + planSay(o, T) + "</td><td>" + money(o.atT.freeCash) + "</td><td>" + money(o.outT) +
+        return '<tr data-st-pick="' + planId(o.plan) + '" class="' + (o === sel ? "on" : "") + '" tabindex="0"><td>' + (o === best ? '<span class="pill pos">Best</span> ' : "") + planSay(o, T) + (o.early ? ' <span class="m">(pays us out before ' + (STRAT.payFrom > T ? "50" : STRAT.payFrom) + ")</span>" : "") + "</td><td>" + money(o.atT.freeCash) + "</td><td>" + money(o.outT) +
           "</td><td>" + money(o.atT.debt) + "</td><td>" + money(o.atT.equity) + "</td><td>" + money(o.out10) + "</td></tr>";
       }).join("") + "</tbody></table></div>";
     // Loans: normal payoff vs this plan.
