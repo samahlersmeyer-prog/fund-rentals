@@ -3256,16 +3256,18 @@
   var SC = JSON.parse(JSON.stringify(SC0)), SC_YEAR = null;
   try { var scSaved = JSON.parse(localStorage.getItem("scLab")); if (scSaved && scSaved.list && scSaved.list.length === 4) SC = scSaved; } catch (e) {}
   function scSave() { try { localStorage.setItem("scLab", JSON.stringify(SC)); } catch (e) {} }
-  var SC_KNOBS = { perYear: ["Houses a year", 0.5, 3, 0.5], price: ["House value, fixed up", 60000, 250000, 5000], rent: ["Rent", 800, 2500, 25], flip: ["Flip profit a year", 0, 60000, 2500] };
-  function scKnobs(t) { return t === "ncoop" ? ["perYear", "price", "rent", "flip"] : t === "buy" ? ["price", "rent", "flip"] : t === "paydown" ? ["flip"] : []; }
-  function scKnobFmt(k, v) { return k === "perYear" ? (v >= 1 ? v + " a year" : "1 every " + (1 / v) + " yrs") : k === "rent" ? money(v) + "/mo" : money(v); }
+  // homes: how many we buy before we stop; the top of the slider (SC_NOCAP) means as many as cash and pace allow by 50.
+  var SC_NOCAP = 16;
+  var SC_KNOBS = { homes: ["Homes we buy", 1, SC_NOCAP, 1], perYear: ["Houses a year", 0.5, 3, 0.5], price: ["House value, fixed up", 60000, 250000, 5000], rent: ["Rent", 800, 2500, 25], flip: ["Flip profit a year", 0, 60000, 2500] };
+  function scKnobs(t) { return t === "ncoop" ? ["homes", "perYear", "price", "rent", "flip"] : t === "buy" ? ["homes", "price", "rent", "flip"] : t === "paydown" ? ["flip"] : []; }
+  function scKnobFmt(k, v) { return k === "homes" ? (v >= SC_NOCAP ? "No limit" : v + " home" + (v === 1 ? "" : "s") + ", then stop") : k === "perYear" ? (v >= 1 ? v + " a year" : "1 every " + (1 / v) + " yrs") : k === "rent" ? money(v) + "/mo" : money(v); }
   // Run one scenario from today's books: the Strategy inputs with this scenario's house, pace and flips.
   function scRun(c) {
     var s = stratInput(STRAT_FIN); if (!s) return null;
     var x = Object.assign({}, s, { flip: c.flip || 0, buy: Object.assign({}, s.buy, { price: c.price || s.buy.price, rent: c.rent || s.buy.rent, valuePct: 1 }),
       ncoop: Object.assign({}, s.ncoop, { perYear: c.perYear || s.ncoop.perYear }) });
     var T = F.RULES.TARGET_YEAR, keep = STRAT.payFrom > 0 ? STRAT.payFrom - 1 : 0;
-    var r = F.strategy(x, { grow: c.type === "coast" ? "none" : c.type, until: c.type === "coast" ? 0 : T, keepUntil: keep, draw: STRAT.draw }, T);
+    var r = F.strategy(x, { grow: c.type === "coast" ? "none" : c.type, until: c.type === "coast" ? 0 : T, keepUntil: keep, draw: STRAT.draw, maxHomes: c.homes < SC_NOCAP ? c.homes : undefined }, T);
     return { y0: s.year, years: r.years };
   }
   function scVal(row, y0) {
@@ -3277,7 +3279,7 @@
   function scCard(c, i) {
     var opts = Object.keys(SC_TYPES).map(function (k) { return '<option value="' + k + '"' + (c.type === k ? " selected" : "") + ">" + SC_TYPES[k] + "</option>"; }).join("");
     var knobs = scKnobs(c.type).map(function (k) {
-      var d = SC_KNOBS[k], v = c[k] != null ? c[k] : (k === "flip" ? 0 : k === "perYear" ? 0.5 : k === "price" ? STRAT.buyPrice : STRAT.buyRent); c[k] = v;
+      var d = SC_KNOBS[k], v = c[k] != null ? c[k] : (k === "flip" ? 0 : k === "homes" ? SC_NOCAP : k === "perYear" ? 0.5 : k === "price" ? STRAT.buyPrice : STRAT.buyRent); c[k] = v;
       return '<label class="sc-k"><span>' + d[0] + ' <b data-sc-out="' + i + ":" + k + '">' + scKnobFmt(k, v) + '</b></span><input type="range" data-sc="' + i + ":" + k + '" min="' + d[1] + '" max="' + d[2] + '" step="' + d[3] + '" value="' + v + '"></label>';
     }).join("");
     return '<div class="sc-card' + (c.on ? "" : " off") + '" style="--c:' + SC_COLORS[i] + '" data-sc-card="' + i + '">' +
