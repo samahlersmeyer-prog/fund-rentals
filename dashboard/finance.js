@@ -320,7 +320,7 @@
       } else if (mode === "paydown") {
         payDown(ev, 0);
         if (cash > 0 && !(plan.keepUntil >= y)) { paid += cash; cash = 0; } // nothing left to pay off; held instead while we take nothing out
-      } else if (mode === "none" && cash > 0) { paid += cash; cash = 0; }
+      } else if (mode === "none" && cash > 0 && !(plan.keepUntil >= y)) { paid += cash; cash = 0; } // while we take nothing out, it piles up in the bank
       loans.forEach(function (l) { if (l.balance <= 0 && l.off == null) { l.off = y; ev.off.push(l.name); } });
       var debt = loans.reduce(function (a, l) { return a + l.balance; }, 0);
       out.push({ year: y, mode: mode, income: income, noi: noi, debtService: ds, freeCash: free, paidOut: paid, debt: debt, value: value, held: cash,
@@ -339,6 +339,7 @@
    *   Plans that miss rank below every plan that hits, by how close they get.
    * payFrom: the first year we may pay ourselves out of free cash (draw aside). A plan that starts paying out sooner is
    *   marked `early` and ranks after every plan that doesn't; it stays in the list for comparison. 0 = any year.
+   *   Until then every plan holds what it doesn't spend, so coasting means cash piling up in the bank.
    * Returns the plans best first: { plan, r, atT, outT, out10, debtFree, hits, early, score }.
    */
   function plans(s, T, goal, draw, target, payFrom) {
@@ -354,7 +355,8 @@
       var free = r.years.filter(function (x) { return x.debt < 1; })[0];
       var o = { plan: p, r: r, atT: at(T), outT: by(T), out10: by(T + 10), debtFree: free ? free.year : null };
       o.hits = target > 0 && o.atT.freeCash >= target;
-      o.early = payFrom > 0 && (p.grow === "none" ? payFrom > y0 : p.until < payFrom - 1);
+      // Coasting (buy nothing, normal payments) is the baseline: it banks its cash while we take nothing out, so it's never early.
+      o.early = payFrom > 0 && p.grow !== "none" && p.until < payFrom - 1;
       o.score = goal === "cash" ? o.out10 : goal === "equity" ? o.atT.equity : goal === "target" ? (o.hits ? 1e12 + o.outT : o.atT.freeCash) : o.atT.freeCash;
       return o;
     }).sort(function (a, b) { return (a.early - b.early) || (b.score - a.score) || (b.atT.freeCash - a.atT.freeCash); });
