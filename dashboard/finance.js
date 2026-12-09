@@ -22,6 +22,9 @@
     REPAIRS_EXTRA: 0.05,    // of rent, on top of booked repairs: older homes run 8–10% of rent over time
     // A typical buy in our buy box: 25% down + closing, a 20-year bank loan at 7.25%.
     BUY: { price: 130000, cashPct: 0.28, loanPct: 0.75, rent: 1450, opexPct: 0.35, rate: 0.0725, years: 20, valuePct: 1.1 },
+    // No cash out of pocket: buy under value, rehab, refi at 75% of the appraisal so the new loan
+    // repays everything we put in. `bridge` (of value) is cash we front for purchase + rehab until the refi; it comes back.
+    NCOOP: { ltv: 0.75, bridge: 0.3, perYear: 0.5 },
   };
 
   function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
@@ -259,9 +262,13 @@
    *      buy: { price, cashPct (down + closing + rehab, of price), loanPct, rent (a month), opexPct (of rent), rate, years, valuePct } }
    *   A bought home's price, rent and costs grow with the rest from the year it's bought.
    *   A loan with no payment is interest-only (the owner loans) until paid off by hand.
-   * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown", until (last year of reinvesting), buyUntil (hybrid),
+   *   flip: profit a year from flips, added to cash every year (0 = no flips).
+   *   ncoop: { ltv, bridge, perYear } for "ncoop" buys: a home worth buy.price bought and rehabbed for ltv of its value,
+   *     refinanced at ltv so no cash stays in. Needs bridge × price on hand to start one; perYear can be 0.5 (one every 2 years).
+   * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown" | "ncoop", until (last year of reinvesting), buyUntil (hybrid),
    *         draw (paid to the owners each year before reinvesting) }
    *   While reinvesting, each year's free cash goes to the plan; after `until` it's all paid out to the owners.
+   *   "ncoop" buys at its pace and puts cash above the bridge on the loans (pay-down rules below).
    *   Pay-down goes to the loan that frees the most monthly payment per dollar (payment ÷ balance), so cash flow rises
    *   fastest; interest-only loans count their interest as the payment.
    * Returns { years: [{ year, income, noi, debtService, freeCash, paidOut, debt, value, equity, homesBought }], at: (last row) }.
@@ -270,7 +277,17 @@
     plan = plan || {};
     var loans = (s.loans || []).map(function (l) { return { name: l.name, start: l.balance, balance: l.balance, rate: l.rate, payment: l.payment || 0, io: !l.payment, off: null }; });
     var income = s.income, opex = s.opex, value = s.value, cash = s.cash || 0, bought = 0, out = [];
-    var B = s.buy || {}, F = s.refi;
+    var B = s.buy || {}, F = s.refi, N = s.ncoop || RULES.NCOOP, credit = Math.max(0, 1 - N.perYear); // first buy lands in year one
+    var addHome = function (y, loan, price, rent) {
+      loans.push({ name: "Home bought " + y, start: loan, balance: loan, rate: B.rate, payment: pmt(loan, B.rate, B.years * 12), io: false, off: null, bought: y });
+      // Bought at year end: its first rent lands next year, after this year's growth step below.
+      income += rent * 12 / (1 + s.rentGrowth); opex += rent * 12 * B.opexPct / (1 + s.costGrowth); value += price / (1 + s.appreciation);
+    };
+    var payDown = function (ev, keep) {
+      loans.filter(function (l) { return l.balance > 0; })
+        .sort(function (a, b) { return payPower(b) - payPower(a) || b.rate - a.rate; })
+        .forEach(function (l) { var x = Math.min(cash - keep, l.balance); if (x > 0) { ev.extra.push({ name: l.name, amount: x }); l.balance -= x; cash -= x; } });
+    };
     for (var y = s.year; y <= toYear; y++) {
       // Refinance: every amortizing loan at or above `min` moves to the new rate over a fresh term.
       if (F && F.year === y) loans.forEach(function (l) {
@@ -285,7 +302,7 @@
       });
       var free = noi - ds, paid = 0, mode = y > (plan.until || 0) ? "none"
         : plan.grow === "buy-then-paydown" ? (y <= (plan.buyUntil || 0) ? "buy" : "paydown") : plan.grow || "none";
-      cash += free;
+      cash += free + (s.flip || 0);
       // A set yearly draw for the owners comes out first, even while reinvesting.
       if (mode !== "none" && plan.draw > 0 && cash > 0) { paid = Math.min(cash, plan.draw); cash -= paid; }
       if (mode === "buy") {
@@ -293,15 +310,15 @@
         var need = price * B.cashPct;
         while (need > 0 && cash >= need) {
           cash -= need; bought++; ev.buys++;
-          var loan = price * B.loanPct;
-          loans.push({ name: "Home bought " + y, start: loan, balance: loan, rate: B.rate, payment: pmt(loan, B.rate, B.years * 12), io: false, off: null, bought: y });
-          // Bought at year end: its first rent lands next year, after this year's growth step below.
-          income += rent * 12 / (1 + s.rentGrowth); opex += rent * 12 * B.opexPct / (1 + s.costGrowth); value += price * (B.valuePct || 1) / (1 + s.appreciation);
+          addHome(y, price * B.loanPct, price * (B.valuePct || 1), rent);
         }
+      } else if (mode === "ncoop") {
+        var worth = B.price * Math.pow(1 + s.appreciation, y - s.year), bridge = worth * N.bridge;
+        credit += N.perYear;
+        while (credit >= 1 && cash >= bridge) { credit--; bought++; ev.buys++; addHome(y, worth * N.ltv, worth, B.rent * Math.pow(1 + s.rentGrowth, y - s.year)); }
+        payDown(ev, bridge);
       } else if (mode === "paydown") {
-        loans.filter(function (l) { return l.balance > 0; })
-          .sort(function (a, b) { return payPower(b) - payPower(a) || b.rate - a.rate; })
-          .forEach(function (l) { var x = Math.min(cash, l.balance); if (x > 0) ev.extra.push({ name: l.name, amount: x }); l.balance -= x; cash -= x; });
+        payDown(ev, 0);
         if (cash > 0) { paid += cash; cash = 0; } // nothing left to pay off
       } else if (mode === "none" && cash > 0) { paid += cash; cash = 0; }
       loans.forEach(function (l) { if (l.balance <= 0 && l.off == null) { l.off = y; ev.off.push(l.name); } });
@@ -317,21 +334,24 @@
 
   /**
    * Every plan worth comparing, scored to the year `T` (Sam at 50) and ten years on. `draw` applies to all of them.
-   * goal: "income" (most a year at T), "cash" (most paid out by T + 10) or "equity" (most equity at T).
-   * Returns the plans best first: { plan, r, atT, outT, out10, debtFree, score }.
+   * goal: "income" (most a year at T), "cash" (most paid out by T + 10), "equity" (most equity at T) or "target":
+   *   reach `target` (free cash a year at T, future dollars), and among plans that do, pay out the most before T.
+   *   Plans that miss rank below every plan that hits, by how close they get.
+   * Returns the plans best first: { plan, r, atT, outT, out10, debtFree, hits, score }.
    */
-  function plans(s, T, goal, draw) {
+  function plans(s, T, goal, draw, target) {
     var list = [{ grow: "none" }], y0 = s.year;
     for (var y = y0; y <= T; y++) list.push({ grow: "paydown", until: y });
     for (var b = y0; b < T; b++) list.push({ grow: "buy-then-paydown", until: T, buyUntil: b });
-    for (var u = y0 + 2; u <= T; u++) list.push({ grow: "buy", until: u });
+    for (var u = y0 + 2; u <= T; u++) list.push({ grow: "buy", until: u }, { grow: "ncoop", until: u });
     return list.map(function (p) {
       p.draw = draw || 0;
       var r = strategy(s, p, T + 10), at = function (yr) { return r.years.filter(function (x) { return x.year === yr; })[0]; };
       var by = function (yr) { return r.years.reduce(function (a, x) { return a + (x.year <= yr ? x.paidOut : 0); }, 0); };
       var free = r.years.filter(function (x) { return x.debt < 1; })[0];
       var o = { plan: p, r: r, atT: at(T), outT: by(T), out10: by(T + 10), debtFree: free ? free.year : null };
-      o.score = goal === "cash" ? o.out10 : goal === "equity" ? o.atT.equity : o.atT.freeCash;
+      o.hits = target > 0 && o.atT.freeCash >= target;
+      o.score = goal === "cash" ? o.out10 : goal === "equity" ? o.atT.equity : goal === "target" ? (o.hits ? 1e12 + o.outT : o.atT.freeCash) : o.atT.freeCash;
       return o;
     }).sort(function (a, b) { return b.score - a.score; });
   }
