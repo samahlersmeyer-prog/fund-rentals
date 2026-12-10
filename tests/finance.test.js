@@ -240,6 +240,8 @@ const e30 = {}; eg30.forEach(function (o) { e30[o.key] = o; });
 assert.strictEqual(e30.max.series.length, 30);
 assert.ok(e30.max.series[21] > e30.max.series[19] * 1.5 && e30.buy.loan === e30.max.loan);
 assert.ok(e30.hold.total > e30.max.total && e30.hold.kids > e30.sell.kids);
+// Spend: the refi cash is gone by the time the loan is (20 years), spent tax-free, so it pays more early and leaves less.
+assert.ok(e30.spend.series[0] > e30.max.series[0] && e30.spend.kids < e30.max.kids && e30.spend.loan === e30.max.loan);
 // Hold with 3% growth and 3% inflation stays about flat in real terms (fixed depreciation shrinks a little) until depreciation runs out, then tax rises.
 assert.ok(Math.abs(e30.hold.series[5] / e30.hold.series[0] - 1) < 0.02 && e30.hold.series[11] < e30.hold.series[9]);
 console.log("finance tests: all passed");
