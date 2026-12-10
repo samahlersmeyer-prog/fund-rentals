@@ -3048,6 +3048,8 @@
     var rows = F.endgame({ noi: at.noi - at.risk, value: at.value, cash: Math.max(0, at.held), basis: basis, depTaken: depTaken, depYear: depYear,
       depLeft: Math.max(0, (building - depTaken) / depYear), rate: st.buyRate / 100, years: 20, ltv: st.egLtv / 100, dscr: F.RULES.NCOOP.dscr,
       draw: st.egDraw / 100, invest: st.egRet / 100, buyCap: st.buyRent * 12 * (1 - st.vacancy / 100) * (1 - F.RULES.BUY.opexPct) / st.buyPrice,
+      // Portfolio risk for the added homes, per dollar of them: today's homes plus about one per buy price, each riskier with every one we add.
+      buyRisk: st.portRisk * (1 + st.portClimb / 100 * (FIN.R.homes.length + 8)) / st.buyPrice,
       ordTax: st.egOrd / 100, cgTax: st.egCg / 100, recapTax: 0.25 + 0.044, sellCost: 0.07, qbi: true,
       growth: st.rent / 100, appreciation: st.value / 100, infl: 0.03, span: 30 });
     var name = { hold: "Keep them, live on the rent", small: "Small cash-out refi (" + st.egLtv + "% of value), invest the cash",
@@ -3055,9 +3057,10 @@
     var col = { hold: "var(--pos)", small: "var(--blue)", max: "var(--brass)", buy: "var(--neg)", sell: "var(--bar-out)" };
     var mo = function (n) { return money(Math.round(n / 2 / d / 12)) + "/mo"; }, each = function (n) { return short(n / 2 / d); };
     var best = rows.reduce(function (b, r) { return r.total > b.total ? r : b; }, rows[0]), k = rows[0].constant, hold = rows[0];
+    var heir = rows.reduce(function (b, r) { return r.kids > b.kids ? r : b; }, rows[0]);
     var gap = rows.filter(function (r) { return r !== best; }).reduce(function (b, r) { return r.total > b.total ? r : b; }, rows[1]);
     var h = '<p class="pl-say"><b>' + esc(name[best.key]) + "</b> pays the most: " + mo(best.income) + " each at 50 and " + each(best.total) + " each from 50 to 80, after tax. " +
-      "Next best, " + esc(name[gap.key].toLowerCase()) + ", pays " + each(best.total - gap.total) + " less. A cash-out refi costs " + pct1(k) + " a year (payment ÷ loan), so borrowed cash has to earn more than that.</p>" +
+      "Next best, " + esc(name[gap.key].toLowerCase()) + ", pays " + each(best.total - gap.total) + " less. " + (heir !== best ? "Most left for the kids: " + esc(name[heir.key].toLowerCase()) + ", " + each(heir.kids) + " each at 80. " : "") + "A cash-out refi costs " + pct1(k) + " a year (payment ÷ loan), so borrowed cash has to earn more than that.</p>" +
       egChart(rows, col, name, d) +
       '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>Option</th><th>Each of us at 50</th><th>At 65</th><th>Paid to us, 50–80</th><th>Left for the kids at 80</th><th>Tax to get there</th></tr></thead><tbody>' +
       rows.map(function (r) {
@@ -3068,7 +3071,7 @@
       '<h3>The play</h3><ol class="plan">' +
       "<li><b>Pay everything off by 50, then hold.</b> Live on the rent. Debt-free homes carry no rate resets and no bank.</li>" +
       "<li><b>Don't sell while we're alive unless we must.</b> Under today's law, heirs get the homes at their value then (step-up), so the gain and the depreciation recapture go away.</li>" +
-      "<li><b>Use a refi as a tool, not a paycheck.</b> Borrow only for a home or fix that earns more than " + pct1(k) + ". Borrowed cash is not income, so it isn't taxed.</li>" +
+      "<li><b>Use a refi as a tool, not a paycheck.</b> Borrowed cash is not income, so it isn't taxed. Spent on living, it loses. Put into more homes, it pays less until the loan is gone at 70, then more, and leaves the kids more. It also means twice the homes to run.</li>" +
       "<li><b>If we want out of managing, trade, don't sell.</b> A 1031 exchange into fewer, newer or managed homes (or a DST) puts the tax off.</li>" +
       "<li><b>Set it up with Jack now.</b> Add a buy-sell agreement with life insurance to the operating agreement. Ask Derrick about a 754 election so a partner's heirs get the step-up inside the LLC.</li>" +
       "<li><b>When we leave our day jobs, ask Derrick</b> about real estate professional status and the 20% QBI deduction (the 250-hour safe harbor).</li></ol>" +

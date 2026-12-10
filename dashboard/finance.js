@@ -411,7 +411,7 @@
    * e (the whole Fund, dollars at 50): { noi (a year, after risk), value, cash, basis (adjusted), depTaken, depYear (still
    *   deductible a year), depLeft (years of it left), rate, years (refi term), ltv (small refi), dscr (bank's coverage),
    *   draw (share of invested cash we spend a year), invest (what invested cash earns a year), buyCap (NOI ÷ price of a home
-   *   bought with cash), ordTax, cgTax, recapTax (rates), sellCost (share of value), qbi (true: 20% off rent tax),
+   *   bought with cash), buyRisk (risk + hassle a year per $1 of homes bought, so more homes cost more), ordTax, cgTax, recapTax (rates), sellCost (share of value), qbi (true: 20% off rent tax),
    *   growth (NOI a year), appreciation, infl, span (years to run, e.g. 30 for 50 → 80) }
    * Every option runs year by year: rent grows, the refi loan amortizes on a fixed payment, depreciation runs out, the
    * invested cash grows and we spend `draw` of it. Money after year one is turned into dollars at 50 with `infl`.
@@ -423,7 +423,7 @@
     var g = e.growth || 0, app = e.appreciation || 0, inv = e.invest || 0, depLeft = e.depLeft == null ? span : e.depLeft;
     // shortcut: the whole draw on invested cash is taxed at the gains rate (safe side); a real portfolio mixes principal in.
     var run = function (key, loan, lump, homes, taxNow) {
-      var bal = loan, pay = loan * k, cash = lump, extra = homes ? lump * e.buyCap : 0, newDep = homes ? lump * 0.8 / 27.5 : 0;
+      var bal = loan, pay = loan * k, cash = lump, extra = homes ? lump * (e.buyCap - (e.buyRisk || 0)) : 0, newDep = homes ? lump * 0.8 / 27.5 : 0;
       if (homes) cash = 0;
       var series = [], value = e.value + (homes ? lump : 0) - (key === "sell" ? e.value : 0);
       for (var t = 0; t < span; t++) {
