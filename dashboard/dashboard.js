@@ -2950,14 +2950,15 @@
       { key: "pay", name: "Pay down", say: "Reserve first, then every spare dollar to the highest-rate loan.", plan: Object.assign({ grow: "paydown" }, base) },
       { key: "rent", name: "Pay down + rents to market", say: "Same, and raise each home to market (" + pct1(bump) + " more rent) at renewal.", plan: Object.assign({ grow: "paydown", bump: bump }, base) },
       { key: "brrrr", name: "Pay down + buy, fix, refi", say: "Same, plus one buy-fix-refi " + (st.perYear >= 1 ? st.perYear + " a year" : "every " + (1 / st.perYear) + " years") + " when the checker passes; some cash stays in each.", plan: Object.assign({ grow: "ncoop" }, base) },
+      { key: "buy3", name: "Pay down + 3 homes at 25% down", say: "Same, plus 3 homes bought with 25% down as cash allows, then every spare dollar to the loans.", plan: Object.assign({ grow: "buy", maxHomes: 3 }, base) },
       { key: "coast", name: "Coast", say: "Make the normal payments and let cash pile up in the bank.", plan: { grow: "none", keepUntil: T } },
     ] };
   }
-  function planRun(FIN, plan, cs) {
+  function planRun(FIN, plan, cs, toYear) {
     var s = stratInput(FIN); if (!s) return null;
     var T = F.RULES.TARGET_YEAR, d = Math.pow(1.03, T - s.year);
     var x = Object.assign({}, s, { rentGrowth: cs.rent / 100, insGrowth: cs.ins / 100, costGrowth: cs.cost / 100, appreciation: cs.value / 100, taxGrowth: cs.value / 100, resetRate: cs.reset / 100 });
-    var r = F.strategy(x, plan, T + 15), at = r.years.filter(function (y) { return y.year === T; })[0];
+    var r = F.strategy(x, plan, toYear || T + 15), at = r.years.filter(function (y) { return y.year === T; })[0];
     return { each: at.freeCash / 24 / d, at: at, r: r, d: d };
   }
   function planOut() {
@@ -3016,7 +3017,7 @@
       [["ckValue", "Value once fixed up", 40000, 400000, 2500, "$"], ["ckAllIn", "Everything in: price, rehab, closing, holding", 20000, 300000, 2500, "$"], ["ckRent", "Rent", 500, 3500, 25, "$/mo"]].map(function (c) {
         return '<label class="st-in"><span>' + c[1] + ' <b data-ck-out="' + c[0] + '">' + stratFmt(c, st[c[0]]) + '</b></span><input type="range" data-ck="' + c[0] + '" min="' + c[2] + '" max="' + c[3] + '" step="' + c[4] + '" value="' + st[c[0]] + '"></label>';
       }).join("") + '</div><div id="ckOut">' + ckOut() + "</div></section>";
-    h += '<section class="card grow" id="egCard"><h2>4. The end game</h2><p class="sub">Once the homes are paid off: keep them, borrow against them, or sell. Each of us a month after tax, in today\'s dollars, on the pay-down plan\'s ' + F.RULES.TARGET_YEAR + ' numbers.</p>' +
+    h += '<section class="card grow" id="egCard"><h2>4. The end game</h2><p class="sub">Once the homes are paid off: keep them, borrow against them, or sell. Each option runs from 50 to 80, after tax, in today\'s dollars, from the plan you start from below.</p>' +
       '<div class="st-grid">' + ["egLtv", "egDraw", "egRet", "egOrd", "egCg"].map(ctl).join("") + '</div><div id="egOut">' + egOut() + "</div></section>";
     return { top: h, dig: dig };
   }
@@ -3036,7 +3037,10 @@
   // End game: the pay-down plan's year at 50 (base case) run through FundFinance.endgame.
   function egOut() {
     var FIN = STRAT_FIN, st = STRAT; if (!FIN || !stratInput(FIN)) return "";
-    var T = F.RULES.TARGET_YEAR, R = planRun(FIN, planOptions(FIN).list[0].plan, PLAN_CASES[1][1](st)), at = R.at, d = R.d;
+    var opts = planOptions(FIN).list, from = opts.filter(function (o) { return o.key === (st.egFrom || "pay"); })[0] || opts[0];
+    var T = F.RULES.TARGET_YEAR, R = planRun(FIN, from.plan, PLAN_CASES[1][1](st), T), at = R.at, d = R.d;
+    // What's still owed at 50 on this plan (homes bought with 25% down carry loans past 50).
+    var owed = R.r.loans.filter(function (l) { return l.balance > 0; }).map(function (l) { return { balance: l.balance, rate: l.rate, payment: l.io ? 0 : l.payment }; });
     // Basis: the 2025 return's book value of the homes (cost less depreciation), from Owner Balance Sheet; cost from Owner Properties.
     var book = ((FIN.BS && FIN.BS.assets) || []).filter(function (x) { return /home|propert/i.test(x.item); }).reduce(function (a, x) { return a + (x.book || 0); }, 0);
     var cost = FIN.R.homes.reduce(function (a, x) { return a + (x.cost || 0); }, 0), guess = !book;
@@ -3051,7 +3055,7 @@
       // Portfolio risk for the added homes, per dollar of them: today's homes plus about one per buy price, each riskier with every one we add.
       buyRisk: st.portRisk * (1 + st.portClimb / 100 * (FIN.R.homes.length + 8)) / st.buyPrice,
       ordTax: st.egOrd / 100, cgTax: st.egCg / 100, recapTax: 0.25 + 0.044, sellCost: 0.07, qbi: true,
-      growth: st.rent / 100, appreciation: st.value / 100, infl: 0.03, span: 30 });
+      growth: st.rent / 100, appreciation: st.value / 100, infl: 0.03, span: 30, owed: owed });
     var name = { hold: "Keep them, live on the rent", small: "Small cash-out refi (" + st.egLtv + "% of value), invest the cash",
       max: "Biggest refi the rent carries, invest the cash", spend: "Biggest refi, spend the cash over 20 years (tax-free)", buy: "Biggest refi, buy more homes with the cash", sell: "Sell everything, invest the cash" };
     var col = { hold: "var(--pos)", small: "var(--blue)", max: "var(--brass)", spend: "var(--amber)", buy: "var(--neg)", sell: "var(--bar-out)" };
@@ -3059,7 +3063,10 @@
     var best = rows.reduce(function (b, r) { return r.total > b.total ? r : b; }, rows[0]), k = rows[0].constant, hold = rows[0];
     var heir = rows.reduce(function (b, r) { return r.kids > b.kids ? r : b; }, rows[0]);
     var gap = rows.filter(function (r) { return r !== best; }).reduce(function (b, r) { return r.total > b.total ? r : b; }, rows[1]);
-    var h = '<p class="pl-say"><b>' + esc(name[best.key]) + "</b> pays the most: " + mo(best.income) + " each at 50 and " + each(best.total) + " each from 50 to 80, after tax. " +
+    var pick = '<div class="eg-from" role="group" aria-label="Start from">Start from: ' + opts.filter(function (o) { return o.key === "pay" || o.key === "buy3"; }).map(function (o) {
+      return '<button type="button" class="chip' + (o === from ? " on" : "") + '" data-eg-from="' + o.key + '" aria-pressed="' + (o === from) + '">' + esc(o.name) + "</button>"; }).join("") +
+      (owed.length ? ' <span class="m">owes ' + short(owed.reduce(function (a, l) { return a + l.balance; }, 0) / d) + " at 50; keeping the homes pays it on its own loans</span>" : "") + "</div>";
+    var h = pick + '<p class="pl-say"><b>' + esc(name[best.key]) + "</b> pays the most: " + mo(best.income) + " each at 50 and " + each(best.total) + " each from 50 to 80, after tax. " +
       "Next best, " + esc(name[gap.key].toLowerCase()) + ", pays " + each(best.total - gap.total) + " less. " + (heir !== best ? "Most left for the kids: " + esc(name[heir.key].toLowerCase()) + ", " + each(heir.kids) + " each at 80. " : "") + "A cash-out refi costs " + pct1(k) + " a year (payment ÷ loan), so borrowed cash has to earn more than that.</p>" +
       egChart(rows, col, name, d) +
       '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>Option</th><th>Each of us at 50</th><th>At 65</th><th>Paid to us, 50–80</th><th>Left for the kids at 80</th><th>Tax to get there</th></tr></thead><tbody>' +
@@ -3075,7 +3082,7 @@
       "<li><b>If we want out of managing, trade, don't sell.</b> A 1031 exchange into fewer, newer or managed homes (or a DST) puts the tax off.</li>" +
       "<li><b>Set it up with Jack now.</b> Add a buy-sell agreement with life insurance to the operating agreement. Ask Derrick about a 754 election so a partner's heirs get the step-up inside the LLC.</li>" +
       "<li><b>When we leave our day jobs, ask Derrick</b> about real estate professional status and the 20% QBI deduction (the 250-hour safe harbor).</li></ol>" +
-      '<p class="m">On the pay-down plan, base case: ' + short((at.noi - at.risk) / d) + " a year of rent after costs and risk, homes worth " + short(at.value / d) + ", today's dollars. Basis " + (guess ? "is a guess (add the homes' book value on Owner Balance Sheet)" : "starts from the 2025 return's book value") +
+      '<p class="m">On ' + esc(from.name) + ', base case: ' + short((at.noi - at.risk) / d) + " a year of rent after costs and risk, homes worth " + short(at.value / d) + ", today's dollars. Basis " + (guess ? "is a guess (add the homes' book value on Owner Balance Sheet)" : "starts from the 2025 return's book value") +
       ", less straight-line depreciation to " + T + ". Rent grows " + st.rent + "% and values " + st.value + "% a year; 3% inflation. Refi: the new-buy rate over 20 years, paid off at 70. Homes bought with refi cash earn " + pct1(st.buyRent * 12 * (1 - st.vacancy / 100) * 0.6 / st.buyPrice) + " a year (the new-buy rent and price). Sale: 7% to sell, 25% recapture plus state. Rent tax takes the 20% QBI deduction. Tax law can change; check with Derrick before acting. Not tax advice.</p>";
     return h;
   }
@@ -3102,6 +3109,10 @@
     var out = $("ckOut"); if (out) out.innerHTML = ckOut(); stratSave();
   });
   document.addEventListener("toggle", function (e) { var t = e.target; if (t.hasAttribute && (t.hasAttribute("data-plan-more") || t.hasAttribute("data-key-open"))) { STRAT[t.hasAttribute("data-plan-more") ? "planMore" : "keyOpen"] = t.open; stratSave(); } }, true);
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-eg-from]"); if (!b) return;
+    STRAT.egFrom = b.getAttribute("data-eg-from"); stratSave(); var o = $("egOut"); if (o) o.innerHTML = egOut();
+  });
   document.addEventListener("toggle", function (e) { if (e.target.id === "growAdv") { STRAT.advOpen = e.target.open; stratSave(); if (e.target.open) scDraw(); } }, true);
 
   // ----- Growth tab -----
