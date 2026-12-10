@@ -2950,8 +2950,8 @@
       { key: "pay", name: "Pay down", say: "Reserve first, then every spare dollar to the highest-rate loan.", plan: Object.assign({ grow: "paydown" }, base) },
       { key: "rent", name: "Pay down + rents to market", say: "Same, and raise each home to market (" + pct1(bump) + " more rent) at renewal.", plan: Object.assign({ grow: "paydown", bump: bump }, base) },
       { key: "brrrr", name: "Pay down + buy, fix, refi", say: "Same, plus one buy-fix-refi " + (st.perYear >= 1 ? st.perYear + " a year" : "every " + (1 / st.perYear) + " years") + " when the checker passes; some cash stays in each.", plan: Object.assign({ grow: "ncoop" }, base) },
-      { key: "buy3", name: "Pay down + 3 homes at 25% down", say: "Same, plus 3 homes bought with 25% down as cash allows, then every spare dollar to the loans.", plan: Object.assign({ grow: "buy", maxHomes: 3 }, base) },
-      { key: "reach", name: "Rents to market + 4 homes at 25% down, 15-year loans", say: "Pay down, raise rents to market, and buy 4 homes with 25% down on 15-year loans so they're paid off near 50.", plan: Object.assign({ grow: "buy", maxHomes: 4, buyYears: 15, bump: bump }, base) },
+      { key: "buy3", name: "Pay down + 3 homes at 25% down", say: "Same, plus 3 homes bought with 25% down as cash allows (savings wait on the First Merchants line), then every spare dollar to the loans.", plan: Object.assign({ grow: "buy", maxHomes: 3, park: true }, base) },
+      { key: "reach", name: "Rents to market + 4 homes at 25% down, 15-year loans", say: "Pay down, raise rents to market, and buy 4 homes with 25% down on 15-year loans. Savings wait on the First Merchants line.", plan: Object.assign({ grow: "buy", maxHomes: 4, buyYears: 15, bump: bump, park: true }, base) },
       { key: "coast", name: "Coast", say: "Make the normal payments and let cash pile up in the bank.", plan: { grow: "none", keepUntil: T } },
     ] };
   }

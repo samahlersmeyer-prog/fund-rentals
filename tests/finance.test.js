@@ -249,4 +249,13 @@ assert.ok(eo.hold.income < e30.hold.income && eo.hold.series[12] > eo.hold.serie
 assert.ok(e30.spend.series[0] > e30.max.series[0] && e30.spend.kids < e30.max.kids && e30.spend.loan === e30.max.loan);
 // Hold with 3% growth and 3% inflation stays about flat in real terms (fixed depreciation shrinks a little) until depreciation runs out, then tax rises.
 assert.ok(Math.abs(e30.hold.series[5] / e30.hold.series[0] - 1) < 0.02 && e30.hold.series[11] < e30.hold.series[9]);
+// Parking savings on the interest-only line beats leaving them in the bank while saving up to buy.
+(function () {
+  const s0 = { year: 2027, income: 120000, opex: 40000, value: 1e6, cash: 10000, cashRate: 0.035, rentGrowth: 0.03, costGrowth: 0.03, appreciation: 0.03, vacancy: 0.05,
+    loans: [{ name: "Line", balance: 150000, rate: 0.0875, payment: 0 }, { name: "Note", balance: 300000, rate: 0.07, payment: F.pmt(300000, 0.07, 240), months: 240 }],
+    buy: { price: 150000, cashPct: 0.28, loanPct: 0.75, rent: 1400, opexPct: 0.4, rate: 0.0725, years: 20 } };
+  const a = F.strategy(s0, { grow: "buy", maxHomes: 4, until: 2040, keepUntil: 2040, order: "rate" }, 2040).years.slice(-1)[0];
+  const b = F.strategy(s0, { grow: "buy", maxHomes: 4, until: 2040, keepUntil: 2040, order: "rate", park: true }, 2040).years.slice(-1)[0];
+  assert.ok(b.equity > a.equity, "parked savings should leave more equity");
+})();
 console.log("finance tests: all passed");

@@ -288,7 +288,8 @@
    *     refinanced at ltv so no cash stays in. Needs bridge × price on hand to start one; perYear can be 0.5 (one every 2 years).
    * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown" | "ncoop", until (last year of reinvesting), buyUntil (hybrid),
    *         draw (paid to the owners each year before reinvesting), keepUntil (no payouts through this year: cash is held),
-   *         maxHomes (stop buying after this many), buyYears (loan term on homes bought, default buy.years), order ("rate": highest rate first; default: most payment freed per
+   *         maxHomes (stop buying after this many), park (true: while saving up to buy, cash sits on the highest-rate interest-only line, so it
+   *         saves that line's rate instead of earning cashRate; we draw it back to buy), buyYears (loan term on homes bought, default buy.years), order ("rate": highest rate first; default: most payment freed per
    *         dollar), keepOwner (leave interest-only owner loans alone), bump (one-time rent raise to market, share of rent,
    *         phased in over the first year) }
    *   While reinvesting, each year's free cash goes to the plan; after `until` it's all paid out to the owners.
@@ -323,6 +324,12 @@
         if (!l.io && l.balance > 0 && l.left > 0 && l.resets.indexOf(y) >= 0) { l.rate = s.resetRate; l.payment = pmt(l.balance, l.rate, l.left); l.reset = y; }
       });
       var interest = Math.max(0, cash) * (s.cashRate || 0);
+      // Saving up to buy: park the cash on the interest-only line (a line of credit we can draw back), so it saves that rate.
+      var saving = plan.park && y <= (plan.until || 0) && !(bought >= plan.maxHomes) && (plan.grow === "buy" || plan.grow === "ncoop");
+      if (saving && cash > 0) {
+        var line = loans.filter(function (l) { return l.io && l.balance > 0; }).sort(function (a, b) { return b.rate - a.rate; })[0];
+        if (line) { var on = Math.min(cash, line.balance); interest = on * line.rate + (cash - on) * (s.cashRate || 0); }
+      }
       var noi = income - opex - tax - ins, ds = 0, ev = { extra: [], buys: 0, off: [] };
       for (var m = 0; m < 12; m++) loans.forEach(function (l) {
         if (l.balance <= 0) return;
