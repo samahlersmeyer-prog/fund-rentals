@@ -412,7 +412,8 @@
    *   deductible a year), depLeft (years of it left), rate, years (refi term), ltv (small refi), dscr (bank's coverage),
    *   draw (share of invested cash we spend a year), invest (what invested cash earns a year), buyCap (NOI ÷ price of a home
    *   bought with cash), buyRisk (risk + hassle a year per $1 of homes bought, so more homes cost more), ordTax, cgTax, recapTax (rates), sellCost (share of value), qbi (true: 20% off rent tax),
-   *   growth (NOI a year), appreciation, infl, span (years to run, e.g. 30 for 50 → 80) }
+   *   growth (NOI a year), appreciation, infl, span (years to run, e.g. 30 for 50 → 80),
+   *   owed: [{ balance, rate, payment (a month; 0 = interest-only) }] still owed at 50: kept when we hold, paid off by a refi or a sale }
    * Every option runs year by year: rent grows, the refi loan amortizes on a fixed payment, depreciation runs out, the
    * invested cash grows and we spend `draw` of it. Money after year one is turned into dollars at 50 with `infl`.
    * Returns [{ key, loan, income (year one), cash, taxNow, keep (at 50), dscr, constant, series (income a year, dollars at
@@ -424,7 +425,10 @@
     // shortcut: the whole draw on invested cash is taxed at the gains rate (safe side); a real portfolio mixes principal in.
     // spend: the borrowed cash is spent evenly over the loan's term (a level draw; what's not yet spent earns `invest`).
     var level = inv ? 1 / ((1 - Math.pow(1 + inv, -e.years)) / inv) : 1 / e.years;
+    var owed = (e.owed || []).filter(function (l) { return l.balance > 0; }), O = owed.reduce(function (a, l) { return a + l.balance; }, 0);
     var run = function (key, loan, lump, homes, taxNow, spend) {
+      // Holding keeps today's loans on their own payments; a refi or a sale pays them off first.
+      var old = key === "hold" ? owed.map(function (l) { return { b: l.balance, r: l.rate, p: l.payment || l.balance * l.rate / 12 }; }) : [];
       var bal = loan, pay = loan * k, cash = lump, extra = homes ? lump * (e.buyCap - (e.buyRisk || 0)) : 0, newDep = homes ? lump * 0.8 / 27.5 : 0;
       if (homes) cash = 0;
       var series = [], value = e.value + (homes ? lump : 0) - (key === "sell" ? e.value : 0);
@@ -432,22 +436,24 @@
         var grow = Math.pow(1 + g, t), rent = key === "sell" ? 0 : (e.noi + extra) * grow, int = 0, paid = 0;
         for (var m = 0; m < 12 && bal > 0; m++) { var i = bal * e.rate / 12, p = Math.min(pay / 12, bal + i); bal -= p - i; int += i; paid += p; }
         if (bal < 0.01) bal = 0;
+        old.forEach(function (l) { for (var m = 0; m < 12 && l.b > 0; m++) { var i = l.b * l.r / 12, p = Math.min(l.p, l.b + i); l.b -= p - i; int += i; paid += p; } });
         var dep = (t < depLeft ? e.depYear : 0) + (t < 27 ? newDep : 0), taxable = Math.max(0, rent - int - dep);
         var earn = cash * inv, take = spend ? Math.min(cash + earn, lump * level) : cash * e.draw; cash = cash + earn - take;
         // Spending borrowed cash isn't taxed; only what it earns while it waits is (at the gains rate).
         var after = spend ? take - earn * e.cgTax : take * (1 - e.cgTax);
         series.push((rent - paid - taxable * q * e.ordTax + after) / Math.pow(1 + infl, t));
       }
-      var end = (value * Math.pow(1 + app, span) - bal + cash) / Math.pow(1 + infl, span);
+      var end = (value * Math.pow(1 + app, span) - bal - old.reduce(function (a, l) { return a + Math.max(0, l.b); }, 0) + cash) / Math.pow(1 + infl, span);
       return { key: key, loan: loan, income: series[0], cash: lump, taxNow: taxNow || 0, keep: key === "sell" ? lump : e.value + e.cash,
         dscr: pay ? e.noi / pay : null, constant: k, series: series, total: series.reduce(function (a, b) { return a + b; }, 0), kids: end };
     };
-    var max = Math.max(0, Math.min(0.75 * e.value, e.noi / e.dscr / k));
+    var max = Math.max(0, Math.min(0.75 * e.value, e.noi / e.dscr / k)), small = Math.min(max, e.ltv * e.value);
     var net = e.value * (1 - e.sellCost), gain = Math.max(0, net - e.basis), recap = Math.min(gain, e.depTaken);
-    var tax = recap * e.recapTax + (gain - recap) * e.cgTax, lump = net - tax + e.cash;
+    var tax = recap * e.recapTax + (gain - recap) * e.cgTax, lump = net - tax + e.cash - O;
+    var out = function (L) { return Math.max(0, L - O); }; // cash in hand after the refi pays off what we owe
     var hold = run("hold", 0, 0); hold.kids += e.cash / Math.pow(1 + infl, span) * Math.pow(1 + inv, span);
-    return [hold, run("small", Math.min(max, e.ltv * e.value), Math.min(max, e.ltv * e.value)), run("max", max, max), run("spend", max, max, false, 0, true),
-      run("buy", max, max, true), run("sell", 0, lump, false, tax)];
+    return [hold, run("small", small, out(small)), run("max", max, out(max)), run("spend", max, out(max), false, 0, true),
+      run("buy", max, out(max), true), run("sell", 0, lump, false, tax)];
   }
 
   var api = { RULES: RULES, strategy: strategy, plans: plans, endgame: endgame, payPower: payPower, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };

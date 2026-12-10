@@ -241,6 +241,11 @@ assert.strictEqual(e30.max.series.length, 30);
 assert.ok(e30.max.series[21] > e30.max.series[19] * 1.5 && e30.buy.loan === e30.max.loan);
 assert.ok(e30.hold.total > e30.max.total && e30.hold.kids > e30.sell.kids);
 // Spend: the refi cash is gone by the time the loan is (20 years), spent tax-free, so it pays more early and leaves less.
+// Owed at 50: holding pays it on its own payment; a refi pays it off first, so less cash comes out.
+const eo = {}; F.endgame(Object.assign({}, { noi: 200000, value: 3000000, cash: 0, basis: 1000000, depTaken: 400000, depYear: 20000, depLeft: 10, rate: 0.0725, years: 20, ltv: 0.3,
+  dscr: 1.25, draw: 0.04, invest: 0.06, buyCap: 0.062, ordTax: 0.25, cgTax: 0.2, recapTax: 0.25, sellCost: 0.07, qbi: true, growth: 0.03, appreciation: 0.03, infl: 0.03, span: 30,
+  owed: [{ balance: 100000, rate: 0.07, payment: F.pmt(100000, 0.07, 120) }] })).forEach(function (o) { eo[o.key] = o; });
+assert.ok(eo.hold.income < e30.hold.income && eo.hold.series[12] > eo.hold.series[8] && Math.abs(eo.small.cash - (900000 - 100000)) < 1e-6 && Math.abs(e30.sell.cash - eo.sell.cash - 100000) < 1e-6);
 assert.ok(e30.spend.series[0] > e30.max.series[0] && e30.spend.kids < e30.max.kids && e30.spend.loan === e30.max.loan);
 // Hold with 3% growth and 3% inflation stays about flat in real terms (fixed depreciation shrinks a little) until depreciation runs out, then tax rises.
 assert.ok(Math.abs(e30.hold.series[5] / e30.hold.series[0] - 1) < 0.02 && e30.hold.series[11] < e30.hold.series[9]);
