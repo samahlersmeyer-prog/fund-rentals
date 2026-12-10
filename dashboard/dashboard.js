@@ -3071,7 +3071,7 @@
       '<h3>The play</h3><ol class="plan">' +
       "<li><b>Pay everything off by 50, then hold.</b> Live on the rent. Debt-free homes carry no rate resets and no bank.</li>" +
       "<li><b>Don't sell while we're alive unless we must.</b> Under today's law, heirs get the homes at their value then (step-up), so the gain and the depreciation recapture go away.</li>" +
-      "<li><b>Use a refi as a tool, not a paycheck.</b> Borrowed cash is not income, so it isn't taxed. Spent on living, it loses. Put into more homes, it pays less until the loan is gone at 70, then more, and leaves the kids more. It also means twice the homes to run.</li>" +
+      "<li><b>Use a refi as a tool, not a paycheck.</b> Borrowed cash is not income, so it isn't taxed. Spent on living, it loses. Put into more homes, it pays less until the loan is gone at 70, then more, and leaves the kids more. It also means more homes to run (see the table).</li>" +
       "<li><b>If we want out of managing, trade, don't sell.</b> A 1031 exchange into fewer, newer or managed homes (or a DST) puts the tax off.</li>" +
       "<li><b>Set it up with Jack now.</b> Add a buy-sell agreement with life insurance to the operating agreement. Ask Derrick about a 754 election so a partner's heirs get the step-up inside the LLC.</li>" +
       "<li><b>When we leave our day jobs, ask Derrick</b> about real estate professional status and the 20% QBI deduction (the 250-hour safe harbor).</li></ol>" +
