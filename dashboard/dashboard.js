@@ -3053,8 +3053,8 @@
       ordTax: st.egOrd / 100, cgTax: st.egCg / 100, recapTax: 0.25 + 0.044, sellCost: 0.07, qbi: true,
       growth: st.rent / 100, appreciation: st.value / 100, infl: 0.03, span: 30 });
     var name = { hold: "Keep them, live on the rent", small: "Small cash-out refi (" + st.egLtv + "% of value), invest the cash",
-      max: "Biggest refi the rent carries, invest the cash", buy: "Biggest refi, buy more homes with the cash", sell: "Sell everything, invest the cash" };
-    var col = { hold: "var(--pos)", small: "var(--blue)", max: "var(--brass)", buy: "var(--neg)", sell: "var(--bar-out)" };
+      max: "Biggest refi the rent carries, invest the cash", spend: "Biggest refi, spend the cash over 20 years (tax-free)", buy: "Biggest refi, buy more homes with the cash", sell: "Sell everything, invest the cash" };
+    var col = { hold: "var(--pos)", small: "var(--blue)", max: "var(--brass)", spend: "var(--amber)", buy: "var(--neg)", sell: "var(--bar-out)" };
     var mo = function (n) { return money(Math.round(n / 2 / d / 12)) + "/mo"; }, each = function (n) { return short(n / 2 / d); };
     var best = rows.reduce(function (b, r) { return r.total > b.total ? r : b; }, rows[0]), k = rows[0].constant, hold = rows[0];
     var heir = rows.reduce(function (b, r) { return r.kids > b.kids ? r : b; }, rows[0]);

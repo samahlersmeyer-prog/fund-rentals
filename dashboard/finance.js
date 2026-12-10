@@ -416,13 +416,15 @@
    * Every option runs year by year: rent grows, the refi loan amortizes on a fixed payment, depreciation runs out, the
    * invested cash grows and we spend `draw` of it. Money after year one is turned into dollars at 50 with `infl`.
    * Returns [{ key, loan, income (year one), cash, taxNow, keep (at 50), dscr, constant, series (income a year, dollars at
-   *   50), total (sum of series), kids (net worth at the end, dollars at 50) }] for hold, small, max, buy and sell.
+   *   50), total (sum of series), kids (net worth at the end, dollars at 50) }] for hold, small, max, spend, buy and sell.
    */
   function endgame(e) {
     var k = pmt(1, e.rate, e.years * 12) * 12, q = e.qbi ? 0.8 : 1, span = e.span || 1, infl = e.infl || 0;
     var g = e.growth || 0, app = e.appreciation || 0, inv = e.invest || 0, depLeft = e.depLeft == null ? span : e.depLeft;
     // shortcut: the whole draw on invested cash is taxed at the gains rate (safe side); a real portfolio mixes principal in.
-    var run = function (key, loan, lump, homes, taxNow) {
+    // spend: the borrowed cash is spent evenly over the loan's term (a level draw; what's not yet spent earns `invest`).
+    var level = inv ? 1 / ((1 - Math.pow(1 + inv, -e.years)) / inv) : 1 / e.years;
+    var run = function (key, loan, lump, homes, taxNow, spend) {
       var bal = loan, pay = loan * k, cash = lump, extra = homes ? lump * (e.buyCap - (e.buyRisk || 0)) : 0, newDep = homes ? lump * 0.8 / 27.5 : 0;
       if (homes) cash = 0;
       var series = [], value = e.value + (homes ? lump : 0) - (key === "sell" ? e.value : 0);
@@ -431,8 +433,10 @@
         for (var m = 0; m < 12 && bal > 0; m++) { var i = bal * e.rate / 12, p = Math.min(pay / 12, bal + i); bal -= p - i; int += i; paid += p; }
         if (bal < 0.01) bal = 0;
         var dep = (t < depLeft ? e.depYear : 0) + (t < 27 ? newDep : 0), taxable = Math.max(0, rent - int - dep);
-        var take = cash * e.draw; cash = cash * (1 + inv) - take;
-        series.push((rent - paid - taxable * q * e.ordTax + take * (1 - e.cgTax)) / Math.pow(1 + infl, t));
+        var earn = cash * inv, take = spend ? Math.min(cash + earn, lump * level) : cash * e.draw; cash = cash + earn - take;
+        // Spending borrowed cash isn't taxed; only what it earns while it waits is (at the gains rate).
+        var after = spend ? take - earn * e.cgTax : take * (1 - e.cgTax);
+        series.push((rent - paid - taxable * q * e.ordTax + after) / Math.pow(1 + infl, t));
       }
       var end = (value * Math.pow(1 + app, span) - bal + cash) / Math.pow(1 + infl, span);
       return { key: key, loan: loan, income: series[0], cash: lump, taxNow: taxNow || 0, keep: key === "sell" ? lump : e.value + e.cash,
@@ -442,7 +446,7 @@
     var net = e.value * (1 - e.sellCost), gain = Math.max(0, net - e.basis), recap = Math.min(gain, e.depTaken);
     var tax = recap * e.recapTax + (gain - recap) * e.cgTax, lump = net - tax + e.cash;
     var hold = run("hold", 0, 0); hold.kids += e.cash / Math.pow(1 + infl, span) * Math.pow(1 + inv, span);
-    return [hold, run("small", Math.min(max, e.ltv * e.value), Math.min(max, e.ltv * e.value)), run("max", max, max),
+    return [hold, run("small", Math.min(max, e.ltv * e.value), Math.min(max, e.ltv * e.value)), run("max", max, max), run("spend", max, max, false, 0, true),
       run("buy", max, max, true), run("sell", 0, lump, false, tax)];
   }
 
