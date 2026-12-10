@@ -225,4 +225,12 @@ assert.ok(rs.loans[0].rate === 0.09 && rs.years[1].debtService > rs.years[0].deb
 assert.strictEqual(F.strategy(S0, { grow: "paydown", until: 2045, order: "rate" }, 2027).years[0].ev.extra[0].name, "Owner");
 assert.ok(F.strategy(S0, { grow: "paydown", until: 2045, keepOwner: true }, 2030).loans[1].balance === 50000);
 assert.ok(Math.abs(F.strategy(S0, { grow: "none", bump: 0.05 }, 2027).years[0].noi - coast.years[0].noi - 2000) < 1e-6);
+// End game: holding beats refinancing to live on when the cash earns less than the loan costs; selling pays recapture first.
+const eg = F.endgame({ noi: 200000, value: 3000000, cash: 0, basis: 1000000, depTaken: 400000, depYear: 20000, rate: 0.0725, years: 20, ltv: 0.3,
+  dscr: 1.25, draw: 0.04, ordTax: 0.25, cgTax: 0.2, recapTax: 0.25, sellCost: 0.07, qbi: true });
+const egk = {}; eg.forEach(function (o) { egk[o.key] = o; });
+assert.ok(egk.hold.income > egk.small.income && egk.small.income > egk.max.income && egk.hold.income > egk.sell.income);
+assert.ok(Math.abs(egk.max.dscr - 1.25) < 1e-9 && egk.small.loan === 900000);
+assert.ok(Math.abs(egk.hold.income - (200000 - 180000 * 0.8 * 0.25)) < 1e-6);
+assert.ok(Math.abs(egk.sell.taxNow - (400000 * 0.25 + (2790000 - 1000000 - 400000) * 0.2)) < 1e-6);
 console.log("finance tests: all passed");

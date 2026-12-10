@@ -3016,7 +3016,41 @@
       [["ckValue", "Value once fixed up", 40000, 400000, 2500, "$"], ["ckAllIn", "Everything in: price, rehab, closing, holding", 20000, 300000, 2500, "$"], ["ckRent", "Rent", 500, 3500, 25, "$/mo"]].map(function (c) {
         return '<label class="st-in"><span>' + c[1] + ' <b data-ck-out="' + c[0] + '">' + stratFmt(c, st[c[0]]) + '</b></span><input type="range" data-ck="' + c[0] + '" min="' + c[2] + '" max="' + c[3] + '" step="' + c[4] + '" value="' + st[c[0]] + '"></label>';
       }).join("") + '</div><div id="ckOut">' + ckOut() + "</div></section>";
+    h += '<section class="card grow" id="egCard"><h2>4. The end game</h2><p class="sub">Once the homes are paid off: keep them, borrow against them, or sell. Each of us a month after tax, in today\'s dollars, on the pay-down plan\'s ' + F.RULES.TARGET_YEAR + ' numbers.</p>' +
+      '<div class="st-grid">' + ["egLtv", "egDraw", "egOrd", "egCg"].map(ctl).join("") + '</div><div id="egOut">' + egOut() + "</div></section>";
     return { top: h, dig: dig };
+  }
+  // End game: the pay-down plan's year at 50 (base case) run through FundFinance.endgame.
+  function egOut() {
+    var FIN = STRAT_FIN, st = STRAT; if (!FIN || !stratInput(FIN)) return "";
+    var T = F.RULES.TARGET_YEAR, R = planRun(FIN, planOptions(FIN).list[0].plan, PLAN_CASES[1][1](st)), at = R.at, d = R.d;
+    // Basis: the 2025 return's book value of the homes (cost less depreciation), from Owner Balance Sheet; cost from Owner Properties.
+    var book = ((FIN.BS && FIN.BS.assets) || []).filter(function (x) { return /home|propert/i.test(x.item); }).reduce(function (a, x) { return a + (x.book || 0); }, 0);
+    var cost = FIN.R.homes.reduce(function (a, x) { return a + (x.cost || 0); }, 0), guess = !book;
+    if (!book) book = cost ? cost * 0.85 : FIN.R.total.value * 0.6;
+    var yrs = T - 2025, building = (cost || book) * 0.8;
+    // shortcut: straight-line 27.5 years on 80% of cost for every home; Derrick's schedule has the real per-home numbers.
+    var depYear = building / 27.5, depTaken = Math.min(building, (cost ? Math.max(0, cost - book) : 0) + depYear * yrs);
+    var basis = Math.max(0, book - depYear * yrs);
+    var rows = F.endgame({ noi: at.noi - at.risk, value: at.value, cash: Math.max(0, at.held), basis: basis, depTaken: depTaken, depYear: building > depTaken ? depYear : 0,
+      rate: st.buyRate / 100, years: 20, ltv: st.egLtv / 100, dscr: F.RULES.NCOOP.dscr, draw: st.egDraw / 100, ordTax: st.egOrd / 100, cgTax: st.egCg / 100, recapTax: 0.25 + 0.044, sellCost: 0.07, qbi: true });
+    var name = { hold: "Keep them, live on the rent", small: "Small cash-out refi (" + st.egLtv + "% of value), invest the cash", max: "Biggest refi the rent carries (1.25× coverage), invest the cash", sell: "Sell everything, invest the cash" };
+    var each = function (n) { return n / 2 / d; }, best = rows.reduce(function (b, r) { return r.income > b.income ? r : b; }, rows[0]), k = rows[0].constant;
+    var h = '<p class="pl-say"><b>' + esc(name[best.key]) + "</b> pays the most: <b>" + money(Math.round(each(best.income) / 12)) + "/mo each</b> after tax. A cash-out refi costs " + pct1(k) + " a year (payment ÷ loan, " + st.buyRate + "% over 20 years), so it only pays when the cash earns more than that.</p>" +
+      '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>Option</th><th>Each of us a month</th><th>Cash in hand, each</th><th>Tax to get there</th><th>Left for the kids, each</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return "<tr" + (r === best ? ' class="on"' : "") + "><td><b>" + esc(name[r.key]) + "</b>" + (r.dscr ? '<br><span class="m">rent covers the loan ' + x2(r.dscr) + "</span>" : "") + "</td><td>" + money(Math.round(each(r.income) / 12)) + "/mo</td><td>" + short(each(r.cash)) + "</td><td>" + (r.taxNow ? short(each(r.taxNow)) : "$0") + "</td><td>" + short(each(r.keep)) + (r.key === "sell" ? "" : '<br><span class="m">step-up: no gains tax</span>') + "</td></tr>";
+      }).join("") + "</tbody></table></div>" +
+      '<h3>The play</h3><ol class="plan">' +
+      "<li><b>Pay everything off by 50, then hold.</b> Live on the rent. Debt-free homes carry no rate resets and no bank.</li>" +
+      "<li><b>Don't sell while we're alive unless we must.</b> Under today's law, heirs get the homes at their value then (step-up), so the gain and the depreciation recapture go away.</li>" +
+      "<li><b>Use a refi as a tool, not a paycheck.</b> Borrow only for a home or fix that earns more than " + pct1(k) + ". Borrowed cash is not income, so it isn't taxed.</li>" +
+      "<li><b>If we want out of managing, trade, don't sell.</b> A 1031 exchange into fewer, newer or managed homes (or a DST) puts the tax off.</li>" +
+      "<li><b>Set it up with Jack now.</b> Add a buy-sell agreement with life insurance to the operating agreement. Ask Derrick about a 754 election so a partner's heirs get the step-up inside the LLC.</li>" +
+      "<li><b>When we leave our day jobs, ask Derrick</b> about real estate professional status and the 20% QBI deduction (the 250-hour safe harbor).</li></ol>" +
+      '<p class="m">On the pay-down plan, base case: ' + short((at.noi - at.risk) / d) + " a year of rent after costs and risk, homes worth " + short(at.value / d) + ", today's dollars. Basis " + (guess ? "is a guess (add the homes' book value on Owner Balance Sheet)" : "starts from the 2025 return's book value") +
+      ", less straight-line depreciation to " + T + ". Sale: 7% to sell, 25% recapture plus state. Rent tax takes the 20% QBI deduction. Refi rate: the new-buy rate under <i>The numbers that matter most</i>. Tax law can change; check with Derrick before acting. Not tax advice.</p>";
+    return h;
   }
   function ckOut() {
     var st = STRAT, FIN = STRAT_FIN, B = F.RULES.BUY, rate = st.buyRate / 100, n = B.years * 12;
@@ -3091,7 +3125,7 @@
   // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
   // assumptions on sliders. The controls render once; moving one redraws only the results (#stratOut) and the house map.
   var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041, vacancy: 5, portRisk: 1000, portClimb: 5, projOver: 25, projLeft: 20000, projTheft: 5, projLoss: 30000,
-    insGrowth: 5, cashRate: 3.5, resetRate: 7.25, mktBump: 3, keepOwner: true, ckValue: 155000, ckAllIn: 103000, ckRent: 1400 };
+    insGrowth: 5, cashRate: 3.5, resetRate: 7.25, mktBump: 3, keepOwner: true, ckValue: 155000, ckAllIn: 103000, ckRent: 1400, egLtv: 30, egDraw: 4, egOrd: 26.4, egCg: 23.2 };
   var STRAT = Object.assign({ goal: "target", refiYear: 0, pick: "", hsort: "score" }, STRAT0), STRAT_FIN = null;
   try { Object.assign(STRAT, JSON.parse(localStorage.getItem("stratView")) || {}); } catch (e) {}
   var STRAT_IN = [
@@ -3105,6 +3139,8 @@
     ["portRisk", "Portfolio risk + hassle, per home (all homes)", 0, 5000, 100, "$/yr"], ["portClimb", "…rises for every home with each one we add", 0, 20, 1, "%"],
     ["projOver", "Project: chance it leaves cash in", 0, 100, 5, "%"], ["projLeft", "…cash left in when it does", 0, 60000, 2500, "$"],
     ["projTheft", "Project: chance a contractor takes money", 0, 30, 1, "%"], ["projLoss", "…lost when that happens", 0, 100000, 5000, "$"],
+    ["egLtv", "Small refi: borrow", 10, 60, 5, "% of value"], ["egDraw", "Invested cash we spend a year", 2, 7, 0.5, "%"],
+    ["egOrd", "Tax on rent (federal + Indiana + county)", 10, 45, 0.5, "%"], ["egCg", "Tax on gains (incl. 3.8% NIIT + state)", 10, 35, 0.5, "%"],
   ];
   // The goal slider is per owner, per month, in today's dollars; the plan math wants the Fund's free cash a year at 50.
   function stratTarget(y0) { return STRAT.target * 2 * 12 * Math.pow(1.03, F.RULES.TARGET_YEAR - y0); }
@@ -3475,7 +3511,7 @@
     STRAT.hpreset = t.getAttribute("data-heat-preset"); STRAT.hw = null; STRAT.hsort = "score"; heatRedraw();
   });
   document.addEventListener("toggle", function (e) { if (e.target.hasAttribute && e.target.hasAttribute("data-heat-open")) { STRAT.hwOpen = e.target.open; stratSave(); } }, true);
-  function stratRedraw() { stratSave(); var pl = $("planOut"); if (pl) pl.innerHTML = planOut(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); scDraw(); }
+  function stratRedraw() { stratSave(); var pl = $("planOut"); if (pl) pl.innerHTML = planOut(); var eg = $("egOut"); if (eg) eg.innerHTML = egOut(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); scDraw(); }
   document.addEventListener("input", function (e) {
     var k = e.target.getAttribute && e.target.getAttribute("data-st");
     if (!k || !STRAT_FIN) return;

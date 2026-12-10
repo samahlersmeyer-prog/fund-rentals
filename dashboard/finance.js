@@ -405,7 +405,31 @@
     }).sort(function (a, b) { return (a.early - b.early) || (b.score - a.score) || (b.atT.freeCash - a.atT.freeCash); });
   }
 
-  var api = { RULES: RULES, strategy: strategy, plans: plans, payPower: payPower, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
+
+  /**
+   * The end game at 50: what the paid-off homes pay us under each way to use them, after tax, plus what's left for the kids.
+   * e (today's dollars, the whole Fund): { noi (a year, after risk), value, cash, basis (adjusted, at 50), depTaken (by 50),
+   *   depYear (still deductible a year), rate, years (refi loan), ltv (small refi), dscr (bank's coverage), draw (share of
+   *   invested cash we spend a year), ordTax, cgTax, recapTax (rates, as shares), sellCost (share of value), qbi (true: 20% off) }
+   * Returns [{ key, loan, income, cash, taxNow, keep, dscr }] for hold, small refi, max refi and sell. Year one of each.
+   */
+  function endgame(e) {
+    var k = pmt(1, e.rate, e.years * 12) * 12, q = e.qbi ? 0.8 : 1;
+    // shortcut: the whole draw on invested cash is taxed at the gains rate (safe side); a real portfolio mixes principal in.
+    var spend = function (lump) { return lump * e.draw * (1 - e.cgTax); };
+    var keepHomes = function (key, loan) {
+      var pay = loan * k, taxable = Math.max(0, e.noi - loan * e.rate - e.depYear);
+      return { key: key, loan: loan, income: e.noi - pay - taxable * q * e.ordTax + spend(loan), cash: loan, taxNow: 0,
+        keep: e.value + e.cash, dscr: pay ? e.noi / pay : null, constant: k };
+    };
+    var max = Math.max(0, Math.min(0.75 * e.value, e.noi / e.dscr / k));
+    var net = e.value * (1 - e.sellCost), gain = Math.max(0, net - e.basis), recap = Math.min(gain, e.depTaken);
+    var tax = recap * e.recapTax + (gain - recap) * e.cgTax, lump = net - tax + e.cash;
+    return [keepHomes("hold", 0), keepHomes("small", Math.min(max, e.ltv * e.value)), keepHomes("max", max),
+      { key: "sell", loan: 0, income: spend(lump), cash: lump, taxNow: tax, keep: lump, dscr: null, constant: k }];
+  }
+
+  var api = { RULES: RULES, strategy: strategy, plans: plans, endgame: endgame, payPower: payPower, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FundFinance = api;
 })(this);
