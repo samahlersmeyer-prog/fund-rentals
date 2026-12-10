@@ -2951,6 +2951,7 @@
       { key: "rent", name: "Pay down + rents to market", say: "Same, and raise each home to market (" + pct1(bump) + " more rent) at renewal.", plan: Object.assign({ grow: "paydown", bump: bump }, base) },
       { key: "brrrr", name: "Pay down + buy, fix, refi", say: "Same, plus one buy-fix-refi " + (st.perYear >= 1 ? st.perYear + " a year" : "every " + (1 / st.perYear) + " years") + " when the checker passes; some cash stays in each.", plan: Object.assign({ grow: "ncoop" }, base) },
       { key: "buy3", name: "Pay down + 3 homes at 25% down", say: "Same, plus 3 homes bought with 25% down as cash allows, then every spare dollar to the loans.", plan: Object.assign({ grow: "buy", maxHomes: 3 }, base) },
+      { key: "reach", name: "Rents to market + 4 homes at 25% down, 15-year loans", say: "Pay down, raise rents to market, and buy 4 homes with 25% down on 15-year loans so they're paid off near 50.", plan: Object.assign({ grow: "buy", maxHomes: 4, buyYears: 15, bump: bump }, base) },
       { key: "coast", name: "Coast", say: "Make the normal payments and let cash pile up in the bank.", plan: { grow: "none", keepUntil: T } },
     ] };
   }
@@ -2968,8 +2969,12 @@
     var baseI = 1, hits = O.list.map(function (o, i) { return res[i][baseI].each >= goal; });
     var pick = -1; O.list.forEach(function (o, i) { if (hits[i] && (pick < 0 || res[i][baseI].at.debt < res[pick][baseI].at.debt)) pick = i; });
     var near = pick >= 0 ? pick : res.reduce(function (b, r, i) { return r[baseI].each > res[b][baseI].each ? i : b; }, 0), R0 = res[near][baseI];
-    var say = pick >= 0 ? "<b>" + esc(O.list[pick].name) + "</b> gets each of us <b>" + money(Math.round(R0.each)) + "/mo at 50</b> (goal " + money(goal) + ") on base assumptions, owing " + short(R0.at.debt / R0.d) + " at 50."
-      : "<b>No option reaches " + money(goal) + "/mo each at 50</b> on base assumptions. Closest: <b>" + esc(O.list[near].name) + "</b>, " + money(Math.round(R0.each)) + "/mo each, owing " + short(R0.at.debt / R0.d) + " at 50.";
+    // The goal in the Fund's own dollars that year, and the first year the plan's take-home reaches it.
+    var T = F.RULES.TARGET_YEAR, goalYr = function (y) { return goal * 24 * R0.d / Math.pow(1.03, T - y); };
+    var hit = R0.r.years.filter(function (y) { return y.freeCash >= goalYr(y.year); })[0];
+    var tail = " The goal is " + short(goalYr(T)) + "/yr for the Fund in " + T + (hit ? "; this plan first reaches it in " + hit.year + "." : "; this plan doesn't reach it by " + (T + 15) + ".");
+    var say = pick >= 0 ? "<b>" + esc(O.list[pick].name) + "</b> gets each of us <b>" + money(Math.round(R0.each)) + "/mo at 50</b> (goal " + money(goal) + ") on base assumptions, owing " + short(R0.at.debt / R0.d) + " at 50." + tail
+      : "<b>No option reaches " + money(goal) + "/mo each at 50</b> on base assumptions. Closest: <b>" + esc(O.list[near].name) + "</b>, " + money(Math.round(R0.each)) + "/mo each, owing " + short(R0.at.debt / R0.d) + " at 50." + tail;
     var fmt = function (r) { return '<span class="pv' + (r.each >= goal ? " ok" : "") + '">' + (r.each < 0 ? "−" : "") + money(Math.abs(Math.round(r.each))) + "/mo</span>" + '<span class="m">' + ("owes " + short(r.at.debt / r.d) + " at 50") + "</span>"; };
     var h = '<p class="pl-say">' + say + "</p>" +
       '<section class="kpis k3">' + kpi("Each of us at 50", money(Math.round(R0.each)) + "/mo", "today's dollars · " + esc(O.list[near].name)) + kpi("Owed at 50", short(R0.at.debt / R0.d), "today's dollars, " + (STRAT.keepOwner ? "Sam's loans included (kept in)" : "every loan, Sam's too")) + kpi("Cash we can use now", money(Math.max(0, FIN.res.free || 0)), "above the " + money(FIN.res.target) + " reserve") + "</section>";
@@ -3162,10 +3167,11 @@
 
   // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
   // assumptions on sliders. The controls render once; moving one redraws only the results (#stratOut) and the house map.
-  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041, vacancy: 5, portRisk: 1000, portClimb: 5, projOver: 25, projLeft: 20000, projTheft: 5, projLoss: 30000,
+  var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 8250, perYear: 0.5, flip: 0, payFrom: 2041, vacancy: 5, portRisk: 1000, portClimb: 5, projOver: 25, projLeft: 20000, projTheft: 5, projLoss: 30000,
     insGrowth: 5, cashRate: 3.5, resetRate: 7.25, mktBump: 3, keepOwner: true, ckValue: 155000, ckAllIn: 103000, ckRent: 1400, egLtv: 30, egDraw: 4, egRet: 6, egOrd: 26.4, egCg: 23.2 };
   var STRAT = Object.assign({ goal: "target", refiYear: 0, pick: "", hsort: "score" }, STRAT0), STRAT_FIN = null;
   try { Object.assign(STRAT, JSON.parse(localStorage.getItem("stratView")) || {}); } catch (e) {}
+  if (STRAT.target === 5000) STRAT.target = STRAT0.target; // Dec 2026: goal raised from $5,000 to $300k a year for the Fund in 2040
   var STRAT_IN = [
     ["rent", "Rent growth", 0, 6, 0.25, "%/yr"], ["value", "Home values", 0, 6, 0.25, "%/yr"], ["cost", "Cost growth", 1, 7, 0.25, "%/yr"],
     ["insGrowth", "Insurance growth", 0, 15, 0.5, "%/yr"], ["resetRate", "Rate when Bippus notes reset", 5, 11, 0.125, "%"], ["cashRate", "Cash in the bank earns", 0, 6, 0.25, "%/yr"],

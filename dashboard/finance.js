@@ -288,7 +288,7 @@
    *     refinanced at ltv so no cash stays in. Needs bridge × price on hand to start one; perYear can be 0.5 (one every 2 years).
    * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown" | "ncoop", until (last year of reinvesting), buyUntil (hybrid),
    *         draw (paid to the owners each year before reinvesting), keepUntil (no payouts through this year: cash is held),
-   *         maxHomes (stop buying after this many), order ("rate": highest rate first; default: most payment freed per
+   *         maxHomes (stop buying after this many), buyYears (loan term on homes bought, default buy.years), order ("rate": highest rate first; default: most payment freed per
    *         dollar), keepOwner (leave interest-only owner loans alone), bump (one-time rent raise to market, share of rent,
    *         phased in over the first year) }
    *   While reinvesting, each year's free cash goes to the plan; after `until` it's all paid out to the owners.
@@ -304,7 +304,7 @@
     var tax = s.tax || 0, ins = s.ins || 0, taxG = s.taxGrowth != null ? s.taxGrowth : s.costGrowth, insG = s.insGrowth != null ? s.insGrowth : s.costGrowth;
     var B = s.buy || {}, F = s.refi, N = s.ncoop || RULES.NCOOP, credit = Math.max(0, 1 - N.perYear); // first buy lands in year one
     var addHome = function (y, loan, price, rent) {
-      loans.push({ name: "Home bought " + y, start: loan, balance: loan, rate: B.rate, payment: pmt(loan, B.rate, B.years * 12), io: false, off: null, bought: y });
+      loans.push({ name: "Home bought " + y, start: loan, balance: loan, rate: B.rate, payment: pmt(loan, B.rate, (plan.buyYears || B.years) * 12), io: false, off: null, bought: y });
       // Bought at year end: its first rent lands next year, after this year's growth step below.
       income += rent * 12 * (1 - (s.vacancy || 0)) / (1 + s.rentGrowth); opex += rent * 12 * B.opexPct / (1 + s.costGrowth); value += price / (1 + s.appreciation);
     };
