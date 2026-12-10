@@ -15,7 +15,7 @@
   window.alert = toast;
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]; }); };
   var money = function (n, cents) { var a = Math.abs(n), s = "$" + a.toLocaleString("en-US", { maximumFractionDigits: cents ? 2 : 0 }); return n < 0 ? "−" + s : s; };
-  var short = function (n) { var a = Math.abs(n), s = a >= 1000 ? "$" + (a / 1000).toFixed(a >= 10000 ? 0 : 1) + "k" : "$" + Math.round(a); return n < 0 ? "−" + s : s; };
+  var short = function (n) { var a = Math.abs(n), s = a >= 1e6 ? "$" + (a / 1e6).toFixed(2) + "M" : a >= 1000 ? "$" + (a / 1000).toFixed(a >= 10000 ? 0 : 1) + "k" : "$" + Math.round(a); return n < 0 ? "−" + s : s; };
   var pct = function (n) { return isFinite(n) ? Math.round(n * 100) + "%" : "—"; };
   var sum = function (a, upto) { var t = 0; for (var i = 0; i <= upto; i++) t += a[i] || 0; return t; };
   var parseDate = function (s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
@@ -3017,8 +3017,21 @@
         return '<label class="st-in"><span>' + c[1] + ' <b data-ck-out="' + c[0] + '">' + stratFmt(c, st[c[0]]) + '</b></span><input type="range" data-ck="' + c[0] + '" min="' + c[2] + '" max="' + c[3] + '" step="' + c[4] + '" value="' + st[c[0]] + '"></label>';
       }).join("") + '</div><div id="ckOut">' + ckOut() + "</div></section>";
     h += '<section class="card grow" id="egCard"><h2>4. The end game</h2><p class="sub">Once the homes are paid off: keep them, borrow against them, or sell. Each of us a month after tax, in today\'s dollars, on the pay-down plan\'s ' + F.RULES.TARGET_YEAR + ' numbers.</p>' +
-      '<div class="st-grid">' + ["egLtv", "egDraw", "egOrd", "egCg"].map(ctl).join("") + '</div><div id="egOut">' + egOut() + "</div></section>";
+      '<div class="st-grid">' + ["egLtv", "egDraw", "egRet", "egOrd", "egCg"].map(ctl).join("") + '</div><div id="egOut">' + egOut() + "</div></section>";
     return { top: h, dig: dig };
+  }
+  // Each option's income a month each, 50 → 80, in today's dollars.
+  function egChart(rows, col, name, d) {
+    var W = 640, H = 260, L = 58, R = 14, Tp = 14, B = 26, n = rows[0].series.length - 1;
+    var v = function (x) { return x / 2 / d / 12; }, all = [0];
+    rows.forEach(function (r) { r.series.forEach(function (x) { all.push(v(x)); }); });
+    var hi = Math.max.apply(null, all), step = scNice(hi / 4); hi = Math.ceil(hi / step) * step;
+    var X = function (i) { return L + (W - L - R) * i / n; }, Y = function (y) { return Tp + (H - Tp - B) * (hi - y) / hi; }, g = "";
+    for (var t = 0; t <= hi + 1e-6; t += step) g += '<line class="gr" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(t) + '" y2="' + Y(t) + '"/><text x="' + (L - 8) + '" y="' + (Y(t) + 4) + '" text-anchor="end">' + money(t) + "</text>";
+    for (var a = 0; a <= n; a += 5) g += '<text x="' + X(a) + '" y="' + (H - 6) + '" text-anchor="middle">' + (50 + a) + "</text>";
+    rows.slice().reverse().forEach(function (r) { g += '<path class="ln' + (r.key === "sell" ? " dash" : "") + '" style="stroke:' + col[r.key] + '" d="' + r.series.map(function (x, i) { return (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(v(x)).toFixed(1); }).join(" ") + '"/>'; });
+    return '<div class="sc-plot eg-plot"><svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Each of us a month after tax, age 50 to 80, for each option">' + g + "</svg></div>" +
+      '<p class="m eg-key">' + rows.map(function (r) { return '<span><span class="eg-dot" style="background:' + col[r.key] + '"></span>' + esc(name[r.key]) + "</span>"; }).join("") + " · Sam's age along the bottom; each of us a month, today's dollars.</p>";
   }
   // End game: the pay-down plan's year at 50 (base case) run through FundFinance.endgame.
   function egOut() {
@@ -3032,24 +3045,38 @@
     // shortcut: straight-line 27.5 years on 80% of cost for every home; Derrick's schedule has the real per-home numbers.
     var depYear = building / 27.5, depTaken = Math.min(building, (cost ? Math.max(0, cost - book) : 0) + depYear * yrs);
     var basis = Math.max(0, book - depYear * yrs);
-    var rows = F.endgame({ noi: at.noi - at.risk, value: at.value, cash: Math.max(0, at.held), basis: basis, depTaken: depTaken, depYear: building > depTaken ? depYear : 0,
-      rate: st.buyRate / 100, years: 20, ltv: st.egLtv / 100, dscr: F.RULES.NCOOP.dscr, draw: st.egDraw / 100, ordTax: st.egOrd / 100, cgTax: st.egCg / 100, recapTax: 0.25 + 0.044, sellCost: 0.07, qbi: true });
-    var name = { hold: "Keep them, live on the rent", small: "Small cash-out refi (" + st.egLtv + "% of value), invest the cash", max: "Biggest refi the rent carries (1.25× coverage), invest the cash", sell: "Sell everything, invest the cash" };
-    var each = function (n) { return n / 2 / d; }, best = rows.reduce(function (b, r) { return r.income > b.income ? r : b; }, rows[0]), k = rows[0].constant;
-    var h = '<p class="pl-say"><b>' + esc(name[best.key]) + "</b> pays the most: <b>" + money(Math.round(each(best.income) / 12)) + "/mo each</b> after tax. A cash-out refi costs " + pct1(k) + " a year (payment ÷ loan, " + st.buyRate + "% over 20 years), so it only pays when the cash earns more than that.</p>" +
-      '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>Option</th><th>Each of us a month</th><th>Cash in hand, each</th><th>Tax to get there</th><th>Left for the kids, each</th></tr></thead><tbody>' +
+    var rows = F.endgame({ noi: at.noi - at.risk, value: at.value, cash: Math.max(0, at.held), basis: basis, depTaken: depTaken, depYear: depYear,
+      depLeft: Math.max(0, (building - depTaken) / depYear), rate: st.buyRate / 100, years: 20, ltv: st.egLtv / 100, dscr: F.RULES.NCOOP.dscr,
+      draw: st.egDraw / 100, invest: st.egRet / 100, buyCap: st.buyRent * 12 * (1 - st.vacancy / 100) * (1 - F.RULES.BUY.opexPct) / st.buyPrice,
+      // Portfolio risk for the added homes, per dollar of them: today's homes plus about one per buy price, each riskier with every one we add.
+      buyRisk: st.portRisk * (1 + st.portClimb / 100 * (FIN.R.homes.length + 8)) / st.buyPrice,
+      ordTax: st.egOrd / 100, cgTax: st.egCg / 100, recapTax: 0.25 + 0.044, sellCost: 0.07, qbi: true,
+      growth: st.rent / 100, appreciation: st.value / 100, infl: 0.03, span: 30 });
+    var name = { hold: "Keep them, live on the rent", small: "Small cash-out refi (" + st.egLtv + "% of value), invest the cash",
+      max: "Biggest refi the rent carries, invest the cash", buy: "Biggest refi, buy more homes with the cash", sell: "Sell everything, invest the cash" };
+    var col = { hold: "var(--pos)", small: "var(--blue)", max: "var(--brass)", buy: "var(--neg)", sell: "var(--bar-out)" };
+    var mo = function (n) { return money(Math.round(n / 2 / d / 12)) + "/mo"; }, each = function (n) { return short(n / 2 / d); };
+    var best = rows.reduce(function (b, r) { return r.total > b.total ? r : b; }, rows[0]), k = rows[0].constant, hold = rows[0];
+    var heir = rows.reduce(function (b, r) { return r.kids > b.kids ? r : b; }, rows[0]);
+    var gap = rows.filter(function (r) { return r !== best; }).reduce(function (b, r) { return r.total > b.total ? r : b; }, rows[1]);
+    var h = '<p class="pl-say"><b>' + esc(name[best.key]) + "</b> pays the most: " + mo(best.income) + " each at 50 and " + each(best.total) + " each from 50 to 80, after tax. " +
+      "Next best, " + esc(name[gap.key].toLowerCase()) + ", pays " + each(best.total - gap.total) + " less. " + (heir !== best ? "Most left for the kids: " + esc(name[heir.key].toLowerCase()) + ", " + each(heir.kids) + " each at 80. " : "") + "A cash-out refi costs " + pct1(k) + " a year (payment ÷ loan), so borrowed cash has to earn more than that.</p>" +
+      egChart(rows, col, name, d) +
+      '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>Option</th><th>Each of us at 50</th><th>At 65</th><th>Paid to us, 50–80</th><th>Left for the kids at 80</th><th>Tax to get there</th></tr></thead><tbody>' +
       rows.map(function (r) {
-        return "<tr" + (r === best ? ' class="on"' : "") + "><td><b>" + esc(name[r.key]) + "</b>" + (r.dscr ? '<br><span class="m">rent covers the loan ' + x2(r.dscr) + "</span>" : "") + "</td><td>" + money(Math.round(each(r.income) / 12)) + "/mo</td><td>" + short(each(r.cash)) + "</td><td>" + (r.taxNow ? short(each(r.taxNow)) : "$0") + "</td><td>" + short(each(r.keep)) + (r.key === "sell" ? "" : '<br><span class="m">step-up: no gains tax</span>') + "</td></tr>";
+        var sub = r.key === "sell" ? each(r.cash) + " each to invest" : r.loan ? short(r.loan / 2 / d) + " each borrowed, rent covers the loan " + x2(r.dscr) + (r.key === "buy" ? "; buys about " + Math.round(r.loan / (st.buyPrice * Math.pow(1 + st.value / 100, T - new Date().getFullYear()))) + " homes" : "") : "no loan";
+        return "<tr" + (r === best ? ' class="on"' : "") + '><td><span class="eg-dot" style="background:' + col[r.key] + '"></span><b>' + esc(name[r.key]) + '</b><br><span class="m">' + sub + "</span></td><td>" + mo(r.income) + "</td><td>" + mo(r.series[15]) + "</td><td>" + each(r.total) + "</td><td>" + each(r.kids) +
+          (r.key === "sell" ? "" : '<br><span class="m">step-up: no gains tax</span>') + "</td><td>" + (r.taxNow ? each(r.taxNow) : "$0") + "</td></tr>";
       }).join("") + "</tbody></table></div>" +
       '<h3>The play</h3><ol class="plan">' +
       "<li><b>Pay everything off by 50, then hold.</b> Live on the rent. Debt-free homes carry no rate resets and no bank.</li>" +
       "<li><b>Don't sell while we're alive unless we must.</b> Under today's law, heirs get the homes at their value then (step-up), so the gain and the depreciation recapture go away.</li>" +
-      "<li><b>Use a refi as a tool, not a paycheck.</b> Borrow only for a home or fix that earns more than " + pct1(k) + ". Borrowed cash is not income, so it isn't taxed.</li>" +
+      "<li><b>Use a refi as a tool, not a paycheck.</b> Borrowed cash is not income, so it isn't taxed. Spent on living, it loses. Put into more homes, it pays less until the loan is gone at 70, then more, and leaves the kids more. It also means more homes to run (see the table).</li>" +
       "<li><b>If we want out of managing, trade, don't sell.</b> A 1031 exchange into fewer, newer or managed homes (or a DST) puts the tax off.</li>" +
       "<li><b>Set it up with Jack now.</b> Add a buy-sell agreement with life insurance to the operating agreement. Ask Derrick about a 754 election so a partner's heirs get the step-up inside the LLC.</li>" +
       "<li><b>When we leave our day jobs, ask Derrick</b> about real estate professional status and the 20% QBI deduction (the 250-hour safe harbor).</li></ol>" +
       '<p class="m">On the pay-down plan, base case: ' + short((at.noi - at.risk) / d) + " a year of rent after costs and risk, homes worth " + short(at.value / d) + ", today's dollars. Basis " + (guess ? "is a guess (add the homes' book value on Owner Balance Sheet)" : "starts from the 2025 return's book value") +
-      ", less straight-line depreciation to " + T + ". Sale: 7% to sell, 25% recapture plus state. Rent tax takes the 20% QBI deduction. Refi rate: the new-buy rate under <i>The numbers that matter most</i>. Tax law can change; check with Derrick before acting. Not tax advice.</p>";
+      ", less straight-line depreciation to " + T + ". Rent grows " + st.rent + "% and values " + st.value + "% a year; 3% inflation. Refi: the new-buy rate over 20 years, paid off at 70. Homes bought with refi cash earn " + pct1(st.buyRent * 12 * (1 - st.vacancy / 100) * 0.6 / st.buyPrice) + " a year (the new-buy rent and price). Sale: 7% to sell, 25% recapture plus state. Rent tax takes the 20% QBI deduction. Tax law can change; check with Derrick before acting. Not tax advice.</p>";
     return h;
   }
   function ckOut() {
@@ -3125,7 +3152,7 @@
   // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
   // assumptions on sliders. The controls render once; moving one redraws only the results (#stratOut) and the house map.
   var STRAT0 = { rent: 3, value: 3, cost: 3.5, repairs: 5, draw: 0, buyRate: 7.25, buyPrice: 155000, buyRent: 1400, refi: false, refiRate: 6.25, target: 5000, perYear: 0.5, flip: 0, payFrom: 2041, vacancy: 5, portRisk: 1000, portClimb: 5, projOver: 25, projLeft: 20000, projTheft: 5, projLoss: 30000,
-    insGrowth: 5, cashRate: 3.5, resetRate: 7.25, mktBump: 3, keepOwner: true, ckValue: 155000, ckAllIn: 103000, ckRent: 1400, egLtv: 30, egDraw: 4, egOrd: 26.4, egCg: 23.2 };
+    insGrowth: 5, cashRate: 3.5, resetRate: 7.25, mktBump: 3, keepOwner: true, ckValue: 155000, ckAllIn: 103000, ckRent: 1400, egLtv: 30, egDraw: 4, egRet: 6, egOrd: 26.4, egCg: 23.2 };
   var STRAT = Object.assign({ goal: "target", refiYear: 0, pick: "", hsort: "score" }, STRAT0), STRAT_FIN = null;
   try { Object.assign(STRAT, JSON.parse(localStorage.getItem("stratView")) || {}); } catch (e) {}
   var STRAT_IN = [
@@ -3139,7 +3166,7 @@
     ["portRisk", "Portfolio risk + hassle, per home (all homes)", 0, 5000, 100, "$/yr"], ["portClimb", "…rises for every home with each one we add", 0, 20, 1, "%"],
     ["projOver", "Project: chance it leaves cash in", 0, 100, 5, "%"], ["projLeft", "…cash left in when it does", 0, 60000, 2500, "$"],
     ["projTheft", "Project: chance a contractor takes money", 0, 30, 1, "%"], ["projLoss", "…lost when that happens", 0, 100000, 5000, "$"],
-    ["egLtv", "Small refi: borrow", 10, 60, 5, "% of value"], ["egDraw", "Invested cash we spend a year", 2, 7, 0.5, "%"],
+    ["egLtv", "Small refi: borrow", 10, 60, 5, "% of value"], ["egDraw", "Invested cash we spend a year", 2, 7, 0.5, "%"], ["egRet", "Invested cash earns", 2, 10, 0.5, "%/yr"],
     ["egOrd", "Tax on rent (federal + Indiana + county)", 10, 45, 0.5, "%"], ["egCg", "Tax on gains (incl. 3.8% NIIT + state)", 10, 35, 0.5, "%"],
   ];
   // The goal slider is per owner, per month, in today's dollars; the plan math wants the Fund's free cash a year at 50.
