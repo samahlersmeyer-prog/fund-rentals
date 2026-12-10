@@ -233,4 +233,13 @@ assert.ok(egk.hold.income > egk.small.income && egk.small.income > egk.max.incom
 assert.ok(Math.abs(egk.max.dscr - 1.25) < 1e-9 && egk.small.loan === 900000);
 assert.ok(Math.abs(egk.hold.income - (200000 - 180000 * 0.8 * 0.25)) < 1e-6);
 assert.ok(Math.abs(egk.sell.taxNow - (400000 * 0.25 + (2790000 - 1000000 - 400000) * 0.2)) < 1e-6);
+// Over 30 years: once the refi is paid off (20 years) its income jumps; buying homes with the refi cash uses the max loan.
+const eg30 = F.endgame({ noi: 200000, value: 3000000, cash: 0, basis: 1000000, depTaken: 400000, depYear: 20000, depLeft: 10, rate: 0.0725, years: 20, ltv: 0.3,
+  dscr: 1.25, draw: 0.04, invest: 0.06, buyCap: 0.062, ordTax: 0.25, cgTax: 0.2, recapTax: 0.25, sellCost: 0.07, qbi: true, growth: 0.03, appreciation: 0.03, infl: 0.03, span: 30 });
+const e30 = {}; eg30.forEach(function (o) { e30[o.key] = o; });
+assert.strictEqual(e30.max.series.length, 30);
+assert.ok(e30.max.series[21] > e30.max.series[19] * 1.5 && e30.buy.loan === e30.max.loan);
+assert.ok(e30.hold.total > e30.max.total && e30.hold.kids > e30.sell.kids);
+// Hold with 3% growth and 3% inflation stays about flat in real terms (fixed depreciation shrinks a little) until depreciation runs out, then tax rises.
+assert.ok(Math.abs(e30.hold.series[5] / e30.hold.series[0] - 1) < 0.02 && e30.hold.series[11] < e30.hold.series[9]);
 console.log("finance tests: all passed");
