@@ -3024,7 +3024,7 @@
       }).join("") + '</div><div id="ckOut">' + ckOut() + "</div></section>";
     h += '<section class="card grow" id="egCard"><h2>4. The end game</h2><p class="sub">Once the homes are paid off: keep them, borrow against them, or sell. Each option runs from 50 to 80, after tax, in today\'s dollars, from the plan you start from below.</p>' +
       '<div class="st-grid">' + ["egLtv", "egDraw", "egRet", "egOrd", "egCg"].map(ctl).join("") + '</div><div id="egOut">' + egOut() + "</div></section>";
-    h += '<section class="card grow" id="kbCard"><h2>5. Keep buying, then get paid</h2><p class="sub">The rule: we take nothing out until every loan is paid off. Each row buys that many more homes with 25% down on 15-year loans, raises rents to market, and parks savings on the First Merchants line. Then every spare dollar goes to the loans. Base case, today\'s dollars.</p><div id="kbOut">' + kbOut() + "</div></section>";
+    h += '<section class="card grow" id="kbCard"><h2>5. Keep buying, then get paid</h2><p class="sub">The rule: we take nothing out until every loan is paid off. Each row buys that many more homes with 25% down on 15-year loans, raises rents to market, and parks savings on the First Merchants line. Then every spare dollar goes to the loans. Once nothing is owed, profits buy homes with cash until we reach the goal. Base case, today\'s dollars.</p><div id="kbOut">' + kbOut() + "</div></section>";
     return { top: h, dig: dig };
   }
   // Keep buying: for each number of homes, when the last loan is paid off and what each of us gets that year.
@@ -3032,23 +3032,24 @@
     var FIN = STRAT_FIN, st = STRAT; if (!FIN || !stratInput(FIN)) return "";
     var O = planOptions(FIN), T = F.RULES.TARGET_YEAR, cs = PLAN_CASES[1][1](st), END = T + 30, age = function (y) { return 50 - (T - y); };
     var rows = [0, 2, 4, 6, 8, 10].map(function (n) {
-      var plan = { grow: n ? "buy" : "paydown", maxHomes: n, buyYears: 15, bump: O.bump, park: true, order: "rate", keepOwner: !!st.keepOwner, until: END, keepUntil: END };
+      var plan = { grow: n ? "buy" : "paydown", maxHomes: n, buyYears: 15, bump: O.bump, park: true, order: "rate", keepOwner: !!st.keepOwner, until: END, keepUntil: END, cashGoal: st.target * 24 };
       var R = planRun(FIN, plan, cs, END), ys = R.r.years, defl = function (y) { return R.d / Math.pow(1.03, T - y.year); };
-      var last = ys.filter(function (y) { return y.ev.buys > 0; }).pop(), bought = ys[ys.length - 1].homesBought;
-      var free = ys.filter(function (y) { return y.debt < 1 && y.homesBought >= n; })[0];
-      return { n: n, bought: bought, last: last ? last.year : null, free: free, each: free ? free.freeCash / 24 / defl(free) : null, at50: R.each };
+      var last = ys.filter(function (y) { return y.ev.buys > (y.ev.cash || 0); }).pop(), bought = ys[ys.length - 1].homesBought - ys[ys.length - 1].cashBuys;
+      var free = ys.filter(function (y) { return y.debt < 1 && y.homesBought - y.cashBuys >= n; })[0];
+      var met = ys.filter(function (y) { return y.freeCash / 24 / defl(y) >= st.target; })[0];
+      return { n: n, bought: bought, last: last ? last.year : null, free: free, each: free ? free.freeCash / 24 / defl(free) : null, met: met, cash: met ? met.cashBuys : ys[ys.length - 1].cashBuys, at50: R.each };
     });
-    var goal = st.target, ok = rows.filter(function (r) { return r.each != null && r.each >= goal; });
-    var best = ok.reduce(function (b, r) { return !b || r.free.year < b.free.year ? r : b; }, null);
-    var say = best ? "<b>" + (best.n ? best.n + " more homes" : "No more homes") + "</b> is the soonest way to clear the " + money(goal) + "/mo goal: debt-free in " + best.free.year + " (Sam " + age(best.free.year) + "), then " + money(Math.round(best.each)) + "/mo each."
-      : "No row clears the " + money(goal) + "/mo goal once debt-free on base assumptions.";
-    return '<p class="pl-say">' + say + " Each home we add pushes the payday later, so pick the number and stop buying.</p>" +
-      '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>More homes</th><th>Last buy</th><th>Every loan paid off</th><th>Each of us a month, from then on</th></tr></thead><tbody>' +
+    var goal = st.target, ok = rows.filter(function (r) { return r.met; });
+    var best = ok.reduce(function (b, r) { return !b || r.met.year < b.met.year ? r : b; }, null);
+    var say = best ? "<b>" + (best.n ? best.n + " more homes" : "No more homes with loans") + "</b> reaches the " + money(goal) + "/mo goal soonest: debt-free in " + best.free.year + ", then " + (best.cash ? best.cash + " homes bought with cash, " : "") + "goal reached in " + best.met.year + " (Sam " + age(best.met.year) + ")."
+      : "No row reaches the " + money(goal) + "/mo goal by " + END + " on base assumptions.";
+    return '<p class="pl-say">' + say + " Each home with a loan pushes the payday later, so pick the number and stop.</p>" +
+      '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>More homes with loans</th><th>Last buy</th><th>Every loan paid off</th><th>Each of us then</th><th>Then bought with cash</th><th>Goal reached</th></tr></thead><tbody>' +
       rows.map(function (r) {
         return "<tr" + (r === best ? ' class="on"' : "") + "><td><b>" + (r.n || "None") + "</b>" + (r.n && r.bought < r.n ? '<br><span class="m">only ' + r.bought + " bought by " + END + "</span>" : "") + "</td><td>" + (r.last || "—") + "</td><td>" +
-          (r.free ? r.free.year + '<br><span class="m">Sam ' + age(r.free.year) + "</span>" : "not by " + END) + '</td><td><span class="pv' + (r.each != null && r.each >= goal ? " ok" : "") + '">' + (r.each != null ? money(Math.round(r.each)) + "/mo" : "—") + "</span></td></tr>";
+          (r.free ? r.free.year + '<br><span class="m">Sam ' + age(r.free.year) + "</span>" : "not by " + END) + '</td><td>' + (r.each != null ? money(Math.round(r.each)) + "/mo" : "—") + "</td><td>" + (r.cash ? r.cash + " homes" : "none needed") + '</td><td><span class="pv' + (r.met ? " ok" : "") + '">' + (r.met ? r.met.year + '</span><br><span class="m">Sam ' + age(r.met.year) + "</span>" : "not by " + END + "</span>") + "</td></tr>";
       }).join("") + "</tbody></table></div>" +
-      '<p class="m">Homes: the new-buy price and rent under <i>The numbers that matter most</i>, 28% cash in, 7.25% over 15 years. Before tax, after every cost, repair, vacancy and risk. Green meets the goal.</p>';
+      '<p class="m">Homes: the new-buy price and rent under <i>The numbers that matter most</i>, 28% cash in, 7.25% over 15 years. Cash homes cost the new-buy price plus closing and rehab. Before tax, after every cost, repair, vacancy and risk. Nothing is paid out until the goal year.</p>';
   }
   // Each option's income a month each, 50 → 80, in today's dollars.
   function egChart(rows, col, name, d) {

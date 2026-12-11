@@ -258,4 +258,17 @@ assert.ok(Math.abs(e30.hold.series[5] / e30.hold.series[0] - 1) < 0.02 && e30.ho
   const b = F.strategy(s0, { grow: "buy", maxHomes: 4, until: 2040, keepUntil: 2040, order: "rate", park: true }, 2040).years.slice(-1)[0];
   assert.ok(b.equity > a.equity, "parked savings should leave more equity");
 })();
+// Debt-free cash buys: once nothing is owed, homes are bought outright until a year's free cash reaches the goal.
+(function () {
+  const s0 = { year: 2027, income: 200000, opex: 70000, value: 2e6, cash: 0, cashRate: 0.035, rentGrowth: 0.03, costGrowth: 0.03, appreciation: 0.03, vacancy: 0.05,
+    loans: [{ name: "Note", balance: 200000, rate: 0.07, payment: F.pmt(200000, 0.07, 120), months: 120 }],
+    buy: { price: 150000, cashPct: 0.28, loanPct: 0.75, rent: 1400, opexPct: 0.4, rate: 0.0725, years: 20 } };
+  const p = { grow: "paydown", order: "rate", until: 2060, keepUntil: 2060 };
+  const a = F.strategy(s0, p, 2060).years, b = F.strategy(s0, Object.assign({ cashGoal: 160000 }, p), 2060).years;
+  const last = b[b.length - 1];
+  assert.ok(last.cashBuys > 0 && last.debt === 0, "buys outright, no new debt");
+  const hit = b.filter(function (y) { return y.freeCash >= 160000 * Math.pow(1.03, y.year - 2027); })[0];
+  assert.ok(hit && !a.some(function (y) { return y.year === hit.year && y.freeCash >= y.freeCash + 1; }));
+  assert.ok(b.filter(function (y) { return y.year > hit.year && y.ev.cash; }).length === 0, "stops buying once the goal is met");
+})();
 console.log("finance tests: all passed");

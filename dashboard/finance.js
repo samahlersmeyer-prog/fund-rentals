@@ -288,7 +288,8 @@
    *     refinanced at ltv so no cash stays in. Needs bridge × price on hand to start one; perYear can be 0.5 (one every 2 years).
    * plan: { grow: "none" | "paydown" | "buy" | "buy-then-paydown" | "ncoop", until (last year of reinvesting), buyUntil (hybrid),
    *         draw (paid to the owners each year before reinvesting), keepUntil (no payouts through this year: cash is held),
-   *         maxHomes (stop buying after this many), park (true: while saving up to buy, cash sits on the highest-rate interest-only line, so it
+   *         maxHomes (stop buying after this many), cashGoal (once every loan is paid off, buy homes with cash
+   *         until a year's free cash reaches this, in start-year dollars, grown 3% a year), park (true: while saving up to buy, cash sits on the highest-rate interest-only line, so it
    *         saves that line's rate instead of earning cashRate; we draw it back to buy), buyYears (loan term on homes bought, default buy.years), order ("rate": highest rate first; default: most payment freed per
    *         dollar), keepOwner (leave interest-only owner loans alone), bump (one-time rent raise to market, share of rent,
    *         phased in over the first year) }
@@ -313,6 +314,14 @@
       loans.filter(function (l) { return l.balance > 0 && !(plan.keepOwner && l.io); })
         .sort(function (a, b) { return plan.order === "rate" ? b.rate - a.rate || a.balance - b.balance : payPower(b) - payPower(a) || b.rate - a.rate; })
         .forEach(function (l) { var x = Math.min(cash - keep, l.balance); if (x > 0) { ev.extra.push({ name: l.name, amount: x }); l.balance -= x; cash -= x; } });
+    };
+    // Debt-free: buy homes outright with the cash until the year's free cash reaches the goal.
+    var cashBuys = 0, cashBuy = function (ev, y, free) {
+      if (!plan.cashGoal || free >= plan.cashGoal * Math.pow(1.03, y - s.year)) return;
+      if (loans.some(function (l) { return l.balance > 0; })) return;
+      var price = B.price * Math.pow(1 + s.appreciation, y - s.year), rent = B.rent * Math.pow(1 + s.rentGrowth, y - s.year);
+      var allIn = price * (1 + (B.cashPct || 0.28) - (1 - (B.loanPct || 0.75))); // price plus the same closing and rehab a 25%-down buy carries
+      while (cash >= allIn) { cash -= allIn; bought++; cashBuys++; ev.buys++; ev.cash = (ev.cash || 0) + 1; addHome(y, 0, price * (B.valuePct || 1), rent); }
     };
     for (var y = s.year; y <= toYear; y++) {
       // Refinance: every amortizing loan at or above `min` moves to the new rate over a fresh term.
@@ -354,7 +363,7 @@
           cash -= need + overrun + stolen; bought++; ev.buys++; ev.project = (ev.project || 0) + overrun + stolen;
           addHome(y, price * B.loanPct, price * (B.valuePct || 1), rent);
         }
-        if (bought >= plan.maxHomes) payDown(ev, 0); // done buying: cash goes on the loans, like "ncoop" does past its buys
+        if (bought >= plan.maxHomes) { payDown(ev, 0); cashBuy(ev, y, free); } // done buying: cash goes on the loans, then (if set) buys outright
       } else if (mode === "ncoop") {
         var worth = B.price * Math.pow(1 + s.appreciation, y - s.year), bridge = worth * N.bridge;
         credit += N.perYear;
@@ -368,13 +377,13 @@
         }
         payDown(ev, bridge);
       } else if (mode === "paydown") {
-        payDown(ev, 0);
+        payDown(ev, 0); cashBuy(ev, y, free);
         if (cash > 0 && !(plan.keepUntil >= y)) { paid += cash; cash = 0; } // nothing left to pay off; held instead while we take nothing out
       } else if (mode === "none" && cash > 0 && !(plan.keepUntil >= y)) { paid += cash; cash = 0; } // while we take nothing out, it piles up in the bank
       loans.forEach(function (l) { if (l.balance <= 0 && l.off == null) { l.off = y; ev.off.push(l.name); } });
       var debt = loans.reduce(function (a, l) { return a + l.balance; }, 0);
       out.push({ year: y, mode: mode, income: income, noi: noi, debtService: ds, risk: risk, freeCash: free, paidOut: paid, debt: debt, value: value, held: cash,
-        equity: value - debt + Math.max(0, cash), homesBought: bought, loansLeft: loans.filter(function (l) { return l.balance > 0; }).length, ev: ev });
+        equity: value - debt + Math.max(0, cash), homesBought: bought, cashBuys: cashBuys, loansLeft: loans.filter(function (l) { return l.balance > 0; }).length, ev: ev });
       income *= 1 + s.rentGrowth; opex *= 1 + s.costGrowth; value *= 1 + s.appreciation; tax *= 1 + taxG; ins *= 1 + insG;
     }
     return { years: out, at: out[out.length - 1], loans: loans, paidTotal: out.reduce(function (a, r) { return a + r.paidOut; }, 0) };
