@@ -3024,7 +3024,31 @@
       }).join("") + '</div><div id="ckOut">' + ckOut() + "</div></section>";
     h += '<section class="card grow" id="egCard"><h2>4. The end game</h2><p class="sub">Once the homes are paid off: keep them, borrow against them, or sell. Each option runs from 50 to 80, after tax, in today\'s dollars, from the plan you start from below.</p>' +
       '<div class="st-grid">' + ["egLtv", "egDraw", "egRet", "egOrd", "egCg"].map(ctl).join("") + '</div><div id="egOut">' + egOut() + "</div></section>";
+    h += '<section class="card grow" id="kbCard"><h2>5. Keep buying, then get paid</h2><p class="sub">The rule: we take nothing out until every loan is paid off. Each row buys that many more homes with 25% down on 15-year loans, raises rents to market, and parks savings on the First Merchants line. Then every spare dollar goes to the loans. Base case, today\'s dollars.</p><div id="kbOut">' + kbOut() + "</div></section>";
     return { top: h, dig: dig };
+  }
+  // Keep buying: for each number of homes, when the last loan is paid off and what each of us gets that year.
+  function kbOut() {
+    var FIN = STRAT_FIN, st = STRAT; if (!FIN || !stratInput(FIN)) return "";
+    var O = planOptions(FIN), T = F.RULES.TARGET_YEAR, cs = PLAN_CASES[1][1](st), END = T + 30, age = function (y) { return 50 - (T - y); };
+    var rows = [0, 2, 4, 6, 8, 10].map(function (n) {
+      var plan = { grow: n ? "buy" : "paydown", maxHomes: n, buyYears: 15, bump: O.bump, park: true, order: "rate", keepOwner: !!st.keepOwner, until: END, keepUntil: END };
+      var R = planRun(FIN, plan, cs, END), ys = R.r.years, defl = function (y) { return R.d / Math.pow(1.03, T - y.year); };
+      var last = ys.filter(function (y) { return y.ev.buys > 0; }).pop(), bought = ys[ys.length - 1].homesBought;
+      var free = ys.filter(function (y) { return y.debt < 1 && y.homesBought >= n; })[0];
+      return { n: n, bought: bought, last: last ? last.year : null, free: free, each: free ? free.freeCash / 24 / defl(free) : null, at50: R.each };
+    });
+    var goal = st.target, ok = rows.filter(function (r) { return r.each != null && r.each >= goal; });
+    var best = ok.reduce(function (b, r) { return !b || r.free.year < b.free.year ? r : b; }, null);
+    var say = best ? "<b>" + (best.n ? best.n + " more homes" : "No more homes") + "</b> is the soonest way to clear the " + money(goal) + "/mo goal: debt-free in " + best.free.year + " (Sam " + age(best.free.year) + "), then " + money(Math.round(best.each)) + "/mo each."
+      : "No row clears the " + money(goal) + "/mo goal once debt-free on base assumptions.";
+    return '<p class="pl-say">' + say + " Each home we add pushes the payday later, so pick the number and stop buying.</p>" +
+      '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>More homes</th><th>Last buy</th><th>Every loan paid off</th><th>Each of us a month, from then on</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return "<tr" + (r === best ? ' class="on"' : "") + "><td><b>" + (r.n || "None") + "</b>" + (r.n && r.bought < r.n ? '<br><span class="m">only ' + r.bought + " bought by " + END + "</span>" : "") + "</td><td>" + (r.last || "—") + "</td><td>" +
+          (r.free ? r.free.year + '<br><span class="m">Sam ' + age(r.free.year) + "</span>" : "not by " + END) + '</td><td><span class="pv' + (r.each != null && r.each >= goal ? " ok" : "") + '">' + (r.each != null ? money(Math.round(r.each)) + "/mo" : "—") + "</span></td></tr>";
+      }).join("") + "</tbody></table></div>" +
+      '<p class="m">Homes: the new-buy price and rent under <i>The numbers that matter most</i>, 28% cash in, 7.25% over 15 years. Before tax, after every cost, repair, vacancy and risk. Green meets the goal.</p>';
   }
   // Each option's income a month each, 50 → 80, in today's dollars.
   function egChart(rows, col, name, d) {
@@ -3555,7 +3579,7 @@
     STRAT.hpreset = t.getAttribute("data-heat-preset"); STRAT.hw = null; STRAT.hsort = "score"; heatRedraw();
   });
   document.addEventListener("toggle", function (e) { if (e.target.hasAttribute && e.target.hasAttribute("data-heat-open")) { STRAT.hwOpen = e.target.open; stratSave(); } }, true);
-  function stratRedraw() { stratSave(); var pl = $("planOut"); if (pl) pl.innerHTML = planOut(); var eg = $("egOut"); if (eg) eg.innerHTML = egOut(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); scDraw(); }
+  function stratRedraw() { stratSave(); var pl = $("planOut"); if (pl) pl.innerHTML = planOut(); var eg = $("egOut"); if (eg) eg.innerHTML = egOut(); var kb = $("kbOut"); if (kb) kb.innerHTML = kbOut(); var o = $("stratOut"); if (o) o.innerHTML = stratOut(); var hh = $("houseHeat"); if (hh) hh.innerHTML = houseHeat(); scDraw(); }
   document.addEventListener("input", function (e) {
     var k = e.target.getAttribute && e.target.getAttribute("data-st");
     if (!k || !STRAT_FIN) return;
