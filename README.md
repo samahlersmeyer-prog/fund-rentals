@@ -35,7 +35,7 @@ Zelle and Venmo payments don't post to Innago on their own, so record them in In
 
 ## Owners page (parked)
 
-The draft property-management page for outside owners (`owners.html`) was taken off the live site on Nov 14, 2026: it claimed a license and a trust account that aren't set up yet. It's in the git history (commit `5d169e5`) if you want it back after the legal setup with Joe's brokerage is settled.
+`owners.html` is a "coming soon" page for outside owners (Dec 12, 2026). It is unlinked and `noindex`, has no pricing, and makes no license or trust-account claims; owners text the Fund line to get in line. The full draft with pricing was taken down Nov 14, 2026 because it claimed a license and trust account that aren't set up yet. It's in the git history (commit `5d169e5`); bring it back only after the legal setup with Joe's brokerage is settled.
 
 ## Owner dashboard and GC bid page
 
