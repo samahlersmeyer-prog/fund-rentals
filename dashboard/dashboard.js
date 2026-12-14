@@ -1145,9 +1145,9 @@
   // The text to the GC: short on purpose.
   function gcText(d, link) {
     var addr = String(d.address || "").trim();
-    return "Hey " + (DEALS.gcName || "there") + ", here's the house" + (addr ? ": " + addr : "") + "\n\n" +
-      "Fill in your numbers here: " + link + "\n\n" +
-      "Let me know your thoughts. Thanks!";
+    return "Hey " + (DEALS.gcName || "there") + ", new house" + (addr ? ": " + addr : "") + "\n\n" +
+      "Photos, comps and the bid sheet are all on this link. Put your numbers in and hit Send bid at the bottom:\n" + link + "\n\n" +
+      "Same link works if you want to change them later. Thanks!";
   }
   function gcLink(d) {
     if (!DEALS.bidUrl || !d.key) return "";
