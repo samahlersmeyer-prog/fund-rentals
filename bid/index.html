@@ -194,7 +194,7 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
           (B.method === "70" ? " (70% rule)." : ", after our holding and closing costs and margin.") +
           ' If it really needs more than that, put the real number in. It tells us what to offer instead.</p>';
       } else if (B.max != null) {
-        h += '<h2>Rehab budget</h2><p class="big neg">No room at asking</p><p class="sub">At the ' + money(D.asking) + ' asking price there\'s nothing left for repairs. Give us your honest number and we\'ll use it to negotiate the price down.</p>';
+        h += '<h2>Rehab budget</h2><p class="big neg">No room at asking</p><p class="sub">At the ' + money(D.asking) + ' asking price there\'s nothing left for repairs once our holding costs and margin are in. Give us your honest number and we\'ll use it to negotiate the price down.</p>';
       } else {
         h += '<h2>The deal</h2><p class="sub">We don\'t have the asking price and after-repair value yet, so there\'s no budget to aim for. Give us your honest number.</p>';
       }
@@ -222,7 +222,7 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       if (!C || !C.n) return "";
       var short = function (iso) { return iso ? iso.slice(5, 7) + "/" + iso.slice(2, 4) : "—"; };
       var anyMiles = C.list.some(function (c) { return c.miles != null; });
-      return '<details class="lead comps" open><summary>Sold nearby (' + C.n + ")</summary>" +
+      return '<details class="lead comps"><summary>Sold nearby (' + C.n + ")</summary>" +
         '<p class="m" style="margin:8px 0 0">' + (C.basis === "renovated" ? "Redone houses" : "The best sales") + " " + esc(C.area) + " went for about <b style=\"color:var(--ink)\">$" + C.rate + "/sq ft</b>, which puts this one around <b style=\"color:var(--ink)\">" + money(C.arv) + "</b> once it's finished. Renovated sales show the finish level buyers here pay for.</p>" +
         '<table class="pl ctab"><tbody>' + C.list.map(function (c) {
           return "<tr><td>" + esc(c.address) + "<br><small>" + [anyMiles && c.miles != null ? c.miles + " mi" : "", "sold " + short(c.sold), Number(c.sqft).toLocaleString("en-US") + " sq ft", c.condition ? '<span class="cond ' + esc(c.condition.toLowerCase().replace(/[^a-z]/g, "")) + '">' + esc(c.condition) + "</span>" : ""].filter(Boolean).join(" · ") + "</small></td>" +
@@ -239,12 +239,13 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
     var photos = /^https?:\/\//i.test(D.photoLink || "") ? D.photoLink : "";
     var h = D.preview ? '<div class="msg preview">Preview: this is exactly what your GC sees. Nothing here gets sent.</div>' : "";
     h += '<section class="house"><p class="kicker">Rehab bid for</p><h1>' + esc(D.address || "This house") + "</h1>" + (specs ? '<p class="specs">' + specs + "</p>" : "");
-    h += '<div class="acts">' +
-      (photos ? '<a class="act primary" href="' + esc(photos) + '" target="_blank" rel="noopener">Photos &amp; details</a>' : "") +
+    h += '<p class="specs" style="color:#fff">Look it over, put your repair numbers in, then tap <b>Send bid</b>.</p>';
+    h += '<div class="acts"><a class="act primary" href="#yours">Put in my numbers</a>' +
+      (photos ? '<a class="act" href="' + esc(photos) + '" target="_blank" rel="noopener">Photos &amp; details</a>' : "") +
       (D.address ? '<a class="act" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(D.address) + '" target="_blank" rel="noopener">Map</a>' : "") + "</div></section>";
 
     h += '<form class="card" id="bid" novalidate>' + budgetHtml(D);
-    h += '<h2>Your numbers</h2><p class="sub">Ballpark is fine. Leave a line blank if it doesn\'t need work. You can come back to this link and change them any time.</p>';
+    h += '<h2 id="yours" style="scroll-margin-top:12px">Your numbers</h2><p class="sub">Ballpark is fine. Leave a line blank if it doesn\'t need work. You can come back to this link and change them any time.</p>';
     h += (D.rehab || []).map(function (r) {
       var v = D[r[0]];
       return '<div class="line"><label for="f-' + r[0] + '">' + esc(r[1]) + '</label><span class="money"><span>$</span><input id="f-' + r[0] + '" data-k="' + r[0] + '" type="text" inputmode="decimal" autocomplete="off" value="' + (v == null ? "" : esc(Number(v).toLocaleString("en-US"))) + '"></span></div>';
@@ -269,7 +270,7 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       var bid = { extraLines: [] }, total = 0, bad = "";
       [].forEach.call(document.querySelectorAll("[data-k], [data-x]"), function (el) {
         var n = numIn(el.value);
-        if (n !== null && isNaN(n)) { bad = bad || el.parentNode.parentNode.querySelector("label").textContent; return; }
+        if (n !== null && isNaN(n)) { bad = bad || el.closest(".line").querySelector("label").textContent; return; }
         if (el.hasAttribute("data-x")) bid.extraLines.push({ label: el.getAttribute("data-x"), value: n });
         else bid[el.getAttribute("data-k")] = n === null ? "" : n;
         total += n || 0;
