@@ -37,7 +37,20 @@
     //   equity) and a chance a contractor walks with money (`theftPct` × `theftAmt`, gone). Expected values per buy.
     RISK: { perHome: 1000, climb: 0.05 },
     PROJECT: { overPct: 0.25, overAmt: 20000, theftPct: 0.05, theftAmt: 30000 },
+    // Managing other owners' homes (owners.html pricing). Rent, split, hours and costs are planning guesses, not quotes.
+    // hrs: our hours a door a year; staff: who we pay once we're past the doors two people with day jobs can carry.
+    MGMT: { pct: 0.07, place: 399, rent: 1300, occ: 0.95, turnYears: 2.5, split: 0.2, fixed: 3000, perDoor: 25, hrs: 15,
+      staff: [[40, 30000, 0.4], [90, 55000, 0.15]] }, // [from doors, pay a year, share of the hours still ours]
   };
+
+  // Yearly fees, costs, net and our hours for managing `doors` homes for other owners.
+  function mgmt(doors, m) {
+    m = m || RULES.MGMT;
+    var fees = doors * (m.rent * 12 * m.occ * m.pct + m.place / m.turnYears), keep = fees * (1 - m.split);
+    var hire = m.staff.filter(function (x) { return doors >= x[0]; }).pop(), pay = hire ? hire[1] : 0;
+    var hours = doors * m.hrs * (hire ? hire[2] : 1), net = keep - m.fixed - doors * m.perDoor - pay;
+    return { doors: doors, fees: fees, keep: keep, staff: pay, net: net, hours: hours, perHour: hours ? net / hours : null };
+  }
 
   function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
   function days(fromYmd, now) {
@@ -472,7 +485,7 @@
       run("buy", max, out(max), true), run("sell", 0, lump, false, tax)];
   }
 
-  var api = { RULES: RULES, strategy: strategy, plans: plans, endgame: endgame, payPower: payPower, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
+  var api = { RULES: RULES, mgmt: mgmt, strategy: strategy, plans: plans, endgame: endgame, payPower: payPower, projectMonth: projectMonth, pmt: pmt, impliedRate: impliedRate, monthsTo: monthsTo, returns: returns, payoffOrder: payoffOrder, balanceSheet: balanceSheet, valueNow: valueNow, reserves: reserves };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FundFinance = api;
 })(this);

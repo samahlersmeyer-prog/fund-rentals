@@ -272,3 +272,10 @@ assert.ok(Math.abs(e30.hold.series[5] / e30.hold.series[0] - 1) < 0.02 && e30.ho
   assert.ok(b.filter(function (y) { return y.year > hit.year && y.ev.cash; }).length === 0, "stops buying once the goal is met");
 })();
 console.log("finance tests: all passed");
+
+// mgmt: 10 doors at $1,300, 95% full, 7% + $399 every 2.5 years = 10 × (1,037.40 + 159.60) = 11,970 in fees;
+//   80% kept = 9,576; less 3,000 fixed and 250 per-door = 6,326 net over 150 hours. At 40 doors a $30k coordinator starts.
+const M10 = F.mgmt(10);
+near(M10.fees, 11970, 0.01, "mgmt fees"); near(M10.net, 6326, 0.01, "mgmt net"); near(M10.hours, 150, 0.01, "mgmt hours");
+assert.strictEqual(F.mgmt(39).staff, 0); assert.strictEqual(F.mgmt(40).staff, 30000); assert.strictEqual(F.mgmt(90).staff, 55000);
+console.log("mgmt ok");
