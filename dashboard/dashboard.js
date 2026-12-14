@@ -3041,7 +3041,7 @@
     });
     var goal = st.target, ok = rows.filter(function (r) { return r.met; });
     var best = ok.reduce(function (b, r) { return !b || r.met.year < b.met.year ? r : b; }, null);
-    var say = best ? "<b>" + (best.n ? best.n + " more homes" : "No more homes with loans") + "</b> reaches the " + money(goal) + "/mo goal soonest: debt-free in " + best.free.year + ", then " + (best.cash ? best.cash + " homes bought with cash, " : "") + "goal reached in " + best.met.year + " (Sam " + age(best.met.year) + ")."
+    var say = best ? "<b>" + (best.n ? best.n + " more homes" : "No more homes with loans") + "</b> reaches the " + money(goal) + "/mo goal soonest: " + (best.free ? "debt-free in " + best.free.year : "not debt-free by " + END) + ", then " + (best.cash ? best.cash + " homes bought with cash, " : "") + "goal reached in " + best.met.year + " (Sam " + age(best.met.year) + ")."
       : "No row reaches the " + money(goal) + "/mo goal by " + END + " on base assumptions.";
     return '<p class="pl-say">' + say + " Each home with a loan pushes the payday later, so pick the number and stop.</p>" +
       '<div class="tbl-wrap"><table class="fin-t pl-t"><thead><tr><th>More homes with loans</th><th>Last buy</th><th>Every loan paid off</th><th>Each of us then</th><th>Then bought with cash</th><th>Goal reached</th></tr></thead><tbody>' +
