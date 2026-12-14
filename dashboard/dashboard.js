@@ -3165,6 +3165,7 @@
     h += strategyCard(FIN);
 
     h += pc.dig;
+    h += mgmtCard();
 
     // Good habits: what's done, what the data says is missing
     var ten = d.tenants || [];
@@ -3188,6 +3189,24 @@
       return '<li><span class="dot ' + (it[0] ? "pos" : "mid") + '"></span><span><b>' + it[1] + "</b>" + (it[3] ? ' <span class="pill plain">in the portal</span>' : "") + '<br><span class="m">' + it[2] + "</span></span></li>";
     }).join("") + "</ul></section>";
     return h + healthCard() + "</details>";
+  }
+
+  // Potential: managing other owners' homes (owners.html). Fee math in FundFinance.mgmt; the guesses live in RULES.MGMT.
+  function mgmtCard() {
+    var m = F.RULES.MGMT, rows = [5, 15, 25, 40, 60, 100, 150].map(function (n) { return F.mgmt(n); });
+    var band = function (n) { return n < 10 ? "Not worth it on fees alone" : n < 35 ? "Sweet spot: our systems, our hours" : n < 80 ? "Trap: pay a coordinator, earn less" : "A real company (Sam licensed, full-time PM)"; };
+    return '<section class="card grow" id="mgmtPot"><h2>Potential: manage homes for other owners</h2>' +
+      '<p class="sub">From <a href="../owners.html" target="_blank" rel="noopener">the owners page</a>: ' + Math.round(m.pct * 100) + "% of rent collected + " + money(m.place) +
+      " a placement. Guesses: " + money(m.rent) + " average rent, " + Math.round(m.split * 100) + "% to the brokerage, " + money(m.fixed) + "/yr fixed (E&amp;O, trust account, software), " + m.hrs + " of our hours a door a year.</p>" +
+      '<div class="tbl-wrap"><table><thead><tr><th>Doors</th><th>Fees/yr</th><th>Staff</th><th>Net/yr</th><th>Our hrs/wk</th><th>$/our hr</th><th></th></tr></thead><tbody>' +
+      rows.map(function (r) { return "<tr><td>" + r.doors + "</td><td>" + money(r.fees) + "</td><td>" + (r.staff ? money(r.staff) : "—") + "</td><td><b>" + money(r.net) + "</b></td><td>" + (r.hours / 50).toFixed(1) + "</td><td>" + money(r.perHour) + '</td><td class="m">' + band(r.doors) + "</td></tr>"; }).join("") +
+      "</tbody></table></div>" +
+      '<ul class="habits">' + [
+        ["Which homes", "Houses and duplexes renting $1,000+ in our buy-box zips, near homes we already run. Below $1,000 the 7% pays under $70 a month for the same work: add a $100/month minimum."],
+        ["Joe's side first", "Management runs under Braun's license: Joe signs leases or supervises, owner money sits in a Braun trust account, and E&amp;O insurance is in place before the first owner signs."],
+        ["Real payoff", "Fees stay small until ~100 doors. The bigger win is deal flow: owners tired of landlording sell to us first."],
+        ["Stop sign", "Don't drift past ~35 doors without deciding to go all the way to 100+ with a hire and Sam's own license."]
+      ].map(function (x) { return '<li><span class="dot mid"></span><span><b>' + x[0] + '</b><br><span class="m">' + x[1] + "</span></span></li>"; }).join("") + "</ul></section>";
   }
 
   // Strategy to 50: the same homes, loans and cash run forward under every plan (FundFinance.plans), with the
