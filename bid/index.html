@@ -145,7 +145,8 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
   }
   var q = new URLSearchParams(location.search);
   api({ action: "bid.get", bid: q.get("bid") || "", k: q.get("k") || "", preview: q.get("preview") === "1" })
-    .then(function (D) { if (D && D.address) document.title = D.address + " · Rehab bid"; show(D); },
+    .then(function (D) { if (!D) throw new Error("this link doesn't match a bid. Ask for a new link."); return D; })
+    .then(function (D) { if (D.address) document.title = D.address + " · Rehab bid"; show(D); },
           function (e) { document.getElementById("app").innerHTML = '<p class="loading">Couldn\'t load this bid: ' + String(e.message).replace(/</g, "&lt;") + "</p>"; });
 
   function show(D) {
