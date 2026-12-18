@@ -113,6 +113,21 @@
   .total small { display: block; font: 600 13px var(--sans); margin-top: 4px; color: var(--silver); }
   .ctab td { vertical-align: top; } .ctab td:first-child { font-weight: 600; }
   .cond { font-weight: 600; } .cond.renovated { color: var(--pos); } .cond.asis { color: var(--neg); }
+  .line[hidden] { display: none; }
+  /* desk review: photos and three taps */
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .shots a { color: var(--muted); font-size: 13px; line-height: 1.3; text-decoration: none; }
+  .shots span { display: block; aspect-ratio: 3/2; overflow: hidden; border-radius: 12px; background: var(--brand-soft); margin-bottom: 5px; }
+  .shots img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .more { display: inline-block; padding: 11px 0; color: var(--ink); font-weight: 600; font-size: 15px; }
+  .q { border: 0; border-top: 1px solid var(--line); margin: 14px 0 0; padding: 18px 0 0; min-width: 0; }
+  .q legend { float: left; width: 100%; padding: 0; margin-bottom: 10px; font: 700 20px/1.25 var(--display); }
+  .picks { clear: both; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .picks label { position: relative; display: flex; align-items: center; justify-content: center; text-align: center; min-height: 54px; padding: 6px; border: 1.5px solid #C9CCD7; border-radius: 13px; font-weight: 600; font-size: 15px; line-height: 1.2; cursor: pointer; transition: transform 120ms cubic-bezier(.2,.8,.2,1); }
+  .picks label:active { transform: scale(.97); }
+  .picks input { position: absolute; opacity: 0; inset: 0; margin: 0; }
+  .picks label:has(:checked) { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .picks label:has(:focus-visible) { outline: 2px solid var(--brass); outline-offset: 2px; }
   .total small.under { color: #8FD9B3; } .total small.over { color: #F2A89E; }
 
 /* ui-feel: every tap answers back, and iPhone never zooms into a form */
@@ -127,7 +142,7 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
 <header class="top">
   <div class="top-in">
     <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="54" r="40" fill="none" stroke="currentColor" stroke-width="3.2"/><path fill="currentColor" d="M28 64 L38 58 L38 96 L28 96 Z M44 12 L56 4 L56 96 L44 96 Z M62 32 L72 25 L72 96 L62 96 Z"/></svg>
-    <span><b>The Fund</b><small>Rehab bid</small></span>
+    <span><b>The Fund</b><small id="kind">Rehab bid</small></span>
   </div>
 </header>
 
@@ -162,10 +177,12 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       return m ? Math.round(parseFloat(m[1]) * (m[2] ? 1e3 : 1)) : NaN;
     };
 
-    // ?offer=110000 in the link runs the page at our planned offer instead of the asking price.
-    var offer = numIn(q.get("offer")) || 0;
+    // Runs on our planned offer (saved on the deal, or ?offer=110000 in the link), else the asking price.
+    var offer = numIn(q.get("offer")) || D.offer || 0;
     D.price = offer || D.asking;
     var at = offer ? "our planned offer" : "asking price", atShort = offer ? "our offer" : "asking";
+
+    if (q.get("desk") === "1") return showDesk();
 
     // Which ARV the page runs on: the deal's own, the likely appraisal, or the appraisal-safe number.
     var arvPick = "deal";
@@ -239,6 +256,61 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
           return "<tr><td>" + esc(c.address) + "<br><small>" + [anyMiles && c.miles != null ? c.miles + " mi" : "", "sold " + short(c.sold), Number(c.sqft).toLocaleString("en-US") + " sq ft", c.condition ? '<span class="cond ' + esc(c.condition.toLowerCase().replace(/[^a-z]/g, "")) + '">' + esc(c.condition) + "</span>" : ""].filter(Boolean).join(" · ") + "</small></td>" +
             "<td>" + money(c.price) + "<br><small>$" + Math.round(c.price / c.sqft) + "/sq ft</small></td></tr>";
         }).join("") + "</tbody></table></details>";
+    }
+
+    // The quick look before a full bid: a few photos, three taps, Send.
+    function showDesk() {
+      $("kind").textContent = "Quick look";
+      document.title = (D.address || "House") + " · Quick look";
+      var photos = /^https?:\/\//i.test(D.photoLink || "") ? D.photoLink : "";
+      var shots = String(D.deskPhotos || "").split("\n").map(function (l) { return l.split("|").map(function (x) { return x.trim(); }); }).filter(function (p) { return /^https:\/\//i.test(p[0]); });
+      var ask = String(D.deskAsk || "").split("|").map(function (x) { return x.trim(); }).filter(Boolean);
+      if (ask.length === 1) ask = ask.concat(["Looks fine", "Looks bad", "Can't tell"]);
+      var guess = (D.rehab || []).reduce(function (t, r) { return t + (Number(D[r[0]]) || 0); }, 0) + (D.extraLines || []).reduce(function (t, x) { return t + (Number(x.value) || 0); }, 0);
+      if (!guess) { var lv = ((D.budget || {}).tiers || []).filter(function (x) { return x.name === D.budget.level; })[0]; if (lv) guess = Math.round(lv.total / 500) * 500; }
+      var specs = [D.bedsBaths ? esc(D.bedsBaths.replace("/", " bed / ")) + " bath" : "", D.sqft ? Number(D.sqft).toLocaleString("en-US") + " sq ft" : "", D.yearBuilt ? "built " + esc(D.yearBuilt) : ""].filter(Boolean).join(" · ");
+      var picks = function (name, title, opts) {
+        return '<fieldset class="q"><legend>' + esc(title) + '</legend><div class="picks">' + opts.map(function (o) {
+          return '<label><input type="radio" name="' + name + '" value="' + esc(o) + '">' + esc(o) + "</label>"; }).join("") + "</div></fieldset>";
+      };
+      var cell = function (l, v) { return v ? "<div><span>" + l + "</span><b>" + money(v) + "</b></div>" : ""; };
+      var full = "?bid=" + encodeURIComponent(q.get("bid") || "") + "&k=" + encodeURIComponent(q.get("k") || "") + (offer ? "&offer=" + offer : "") + (D.preview ? "&preview=1" : "");
+
+      $("app").innerHTML = (D.preview ? '<div class="msg preview">Preview: this is exactly what your GC sees. Nothing here gets sent.</div>' : "") +
+        '<section class="house"><p class="kicker">Possible flip</p><h1>' + esc(D.address || "This house") + "</h1>" + (specs ? '<p class="specs">' + specs + "</p>" : "") +
+        '<p class="specs" style="color:#fff">No need to drive out yet. Look at the photos and answer a few quick questions.</p></section>' +
+        '<form class="card" id="desk" novalidate>' +
+        (shots.length ? '<div class="shots">' + shots.map(function (p) {
+          var z = /^(\d{1,3})\s*,\s*(\d{1,3})$/.exec(p[2] || "");
+          return '<a href="' + esc(p[0]) + '" target="_blank" rel="noopener"><span><img src="' + esc(p[0]) + '" alt="' + esc(p[1] || "House photo") + '"' + (z ? ' style="transform-origin:' + z[1] + "% " + z[2] + '%;transform:scale(2.6)"' : "") + "></span>" + esc(p[1] || "") + "</a>"; }).join("") + "</div>" : "") +
+        (photos ? '<a class="more" href="' + esc(photos) + '" target="_blank" rel="noopener">See all the photos</a>' : "") +
+        '<div class="deal" style="margin-top:4px;grid-template-columns:repeat(auto-fit,minmax(96px,1fr))">' + cell("Asking", D.asking) + cell("Our offer", offer) + cell("Resale", D.arv) + "</div>" +
+        picks("worth", "Worth a walk?", ["Yes", "No", "Only if cheaper"]) +
+        (ask.length ? picks("ask", ask[0], ask.slice(1, 4)) : "") +
+        (guess ? picks("rehab", "We guessed " + money(guess) + " for rehab. How does that look?", ["About right", "Too low", "Too high"]) : "") +
+        '<div class="line" id="num-row" style="border:0"' + (guess ? " hidden" : "") + '><label for="num">' + (guess ? "What's closer?" : "Rehab, ballpark") + '</label><span class="money"><span>$</span><input id="num" type="text" inputmode="decimal" autocomplete="off"></span></div>' +
+        '<label class="lbl" for="missed">Anything we missed? <span style="font-weight:400;color:var(--muted)">(optional)</span></label><textarea id="missed" rows="2" maxlength="1000"></textarea>' +
+        '<a class="more" href="' + esc(full) + '">Change the details line by line</a>' +
+        '<div id="msg" role="status">' + (D.deskAt ? '<p class="m" style="margin:0">You answered on ' + esc(D.deskAt) + ". Send again to change it.</p>" : "") + "</div>" +
+        '<div class="dock"><div class="dock-in"><button type="submit" class="act primary" id="send" style="width:100%">' + (D.preview ? "Sending is off in preview" : "Send") + "</button></div></div></form>";
+      if (D.preview) $("send").disabled = true;
+      [].forEach.call(document.querySelectorAll(".shots img"), function (i) { i.addEventListener("error", function () { i.closest("a").remove(); }); });
+
+      var val = function (n) { var el = document.querySelector('[name="' + n + '"]:checked'); return el ? el.value : ""; };
+      $("desk").addEventListener("change", function (e) { if (e.target.name === "rehab") $("num-row").hidden = e.target.value === "About right"; });
+      $("desk").addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (D.preview) return;
+        var btn = $("send"), n = $("num-row").hidden ? null : numIn($("num").value);
+        var say = function (t) { $("msg").innerHTML = '<div class="msg bad">' + esc(t) + "</div>"; $("msg").scrollIntoView({ block: "center" }); };
+        if (!val("worth")) return say('Pick an answer for "Worth a walk?" first.');
+        if (n !== null && isNaN(n)) return say("Check the rehab number.");
+        btn.disabled = true; btn.textContent = "Sending…";
+        api({ action: "desk.submit", bid: D.id, k: D.k, data: { worth: val("worth"), ask: val("ask"), rehab: val("rehab"), number: n === null ? "" : n, missed: $("missed").value.trim() } }).then(function () {
+          $("app").innerHTML = '<div class="card dead"><h1>Got it, thanks</h1><p class="sub" style="font-size:16px;margin:0">Sam and Jack can see your answers now. To change them, open the same link again.</p></div>';
+          scrollTo(0, 0);
+        }, function (err) { btn.disabled = false; btn.textContent = "Send"; say("We couldn't send that: " + err.message); });
+      });
     }
 
     if (!D) {

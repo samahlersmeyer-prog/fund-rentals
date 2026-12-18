@@ -1,0 +1,39 @@
+// Runs Code.gs's desk review and "our offer" code against a fake deals sheet. node tests/desk.test.js
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const rows = [['Deal ID', 'GC link key', 'Status', 'Address', 'Asking', 'ARV', 'Hold & close %', 'Target profit', 'Kitchen', 'Notes'],
+  ['D1', 'secret', 'New', '1 Test St', 125000, 183000, 11.4, 30000, 3700, 'owners only']];
+const sh = {
+  getLastRow: () => rows.length, getLastColumn: () => rows[0].length, getMaxColumns: () => 99,
+  getRange: (r, c, nr = 1, nc = 1) => ({
+    getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => rows[r - 1 + i][c - 1 + j] ?? '')),
+    getValue: () => rows[r - 1][c - 1] ?? '',
+    setValue: (v) => { rows[r - 1][c - 1] = v; },
+    setValues: (vs) => vs.forEach((x, i) => x.forEach((v, j) => { rows[r - 1 + i][c - 1 + j] = v; })),
+  }),
+};
+const ctx = vm.createContext({ console,
+  Utilities: { formatDate: () => '2026-12-18 14:00' }, Session: { getScriptTimeZone: () => 'UTC' },
+  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
+});
+vm.runInContext(fs.readFileSync(__dirname + '/../owner-dashboard/Code.gs', 'utf8') +
+  '\n;dealsBook_ = () => ({ getSheetByName: () => FAKE }); compsFor_ = () => null; this.T = { dealForGc_, submitDesk, updateDeal: (id, c) => writeDeal_(dealsSheet_(), 2, c), OWNER_EDITABLE };', Object.assign(ctx, { FAKE: sh }));
+const T = ctx.T, col = (h) => rows[1][rows[0].indexOf(h)];
+
+let d = T.dealForGc_('D1', 'secret');
+assert.strictEqual(d.budget.max, 7138, 'no offer yet: runs on asking');
+assert.strictEqual(d.notes, undefined, 'owner notes stay private');
+T.updateDeal('D1', { offer: 110000, deskAsk: 'Stain old or active? | Looks old | Looks active' });
+d = T.dealForGc_('D1', 'secret');
+assert.strictEqual(d.offer, 110000);
+assert.strictEqual(d.budget.max, 22138, 'runs on our offer');
+
+assert.throws(() => T.submitDesk('D1', 'wrong', { worth: 'Yes' }), /isn't valid/);
+assert.throws(() => T.submitDesk('D1', 'secret', { worth: 'hack' }), /Worth a walk/);
+T.submitDesk('D1', 'secret', { worth: 'Yes', ask: 'Looks old', rehab: 'Too low', number: 25000, missed: '=HYPERLINK("x")\nwindows' });
+assert.strictEqual(col('Desk review'), 'Worth a walk? Yes\nStain old or active? Looks old\nOur rehab guess: Too low, he says $25,000\nAnything missed: =HYPERLINK("x") windows');
+assert.strictEqual(col('Desk review at'), '2026-12-18 14:00');
+assert.strictEqual(col('Status'), 'Sent to GC');
+assert.strictEqual(col('Kitchen'), 3700, 'rehab lines untouched');
+assert.ok(!T.OWNER_EDITABLE.includes('deskReview'));
+console.log('desk review: all good');

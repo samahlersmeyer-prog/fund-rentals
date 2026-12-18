@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-08j';
+const CODE_VERSION = '2026-12-18a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -281,6 +281,7 @@ function serverCheck_() {
  * Body (sent as text/plain so the browser skips a CORS preflight):
  *   {action: 'getDashboardData' | 'addTodo' | …, args: [...], idToken: Google sign-in token}   owner dashboard
  *   {action: 'bid.get', bid, k} / {action: 'bid.submit', bid, k, data}                         GC bid page
+ *   {action: 'desk.submit', bid, k, data}                                                       GC desk review (quick answers)
  *   {key: INTAKE_KEY, text, from}                                                               iPhone Shortcut (plain-text reply)
  *   {action: 'hub.event', key: HUB_KEY, event: {...}}                                           Braun hub (Quo line)
  *   {action: 'hub.tenants', key: HUB_KEY}                                                       Braun hub: who to text
@@ -302,6 +303,10 @@ function doPost(e) {
     if (body.action === 'bid.submit') {
       dashCacheClear_();
       return json({ ok: true, result: submitBid(body.bid, body.k, body.data) });
+    }
+    if (body.action === 'desk.submit') {
+      dashCacheClear_();
+      return json({ ok: true, result: submitDesk(body.bid, body.k, body.data) });
     }
     if (body.action === 'hub.event') {
       dashCacheClear_();
@@ -1894,8 +1899,10 @@ const DEAL_FIELDS = [
   ['method', 'Method'], ['notes', 'Notes'], ['star', 'Star'],
   // Snapshot of the dashboard's appraiser check, saved with the deal so the GC page can show the same scenarios.
   ['apprEst', 'Likely appraisal', 'n'], ['apprSafe', 'Appraisal-safe ARV', 'n'], ['apprOdds', 'Appraisal odds %', 'n'],
+  // Our planned offer, and the desk review: a one-minute "worth a walk?" page the GC answers before a full bid.
+  ['offer', 'Our offer', 'n'], ['deskPhotos', 'Desk photos'], ['deskAsk', 'Desk question'], ['deskReview', 'Desk review'], ['deskAt', 'Desk review at'],
 ]);
-const OWNER_EDITABLE = DEAL_FIELDS.map((f) => f[0]).filter((k) => ['id', 'key', 'added', 'by', 'lead', 'bidUpdated'].indexOf(k) < 0);
+const OWNER_EDITABLE = DEAL_FIELDS.map((f) => f[0]).filter((k) => ['id', 'key', 'added', 'by', 'lead', 'bidUpdated', 'deskReview', 'deskAt'].indexOf(k) < 0);
 
 function dealsData_() {
   const base = { bidUrl: CONFIG.SITE_URL + 'bid/', gcPhone: prop_('GC_PHONE'), claude: !!prop_('ANTHROPIC_API_KEY'), intake: !!prop_('INTAKE_KEY'), statuses: DEAL_STATUSES, rehab: REHAB, rehabExtra: REHAB_EXTRA, gcName: prop_('GC_NAME') || 'David', rates: CONFIG.REHAB_PER_SQFT, rentcast: !!prop_('RENTCAST_API_KEY'), rentcastUsed: rentcastUsed_(), rentcastLimit: CONFIG.RENTCAST_MONTHLY_LIMIT, compRadius: CONFIG.COMP_RADIUS_MILES };
@@ -2003,7 +2010,7 @@ function readDeals_(sh) {
     DEAL_FIELDS.forEach((f) => {
       const x = cols[f[0]] ? r[cols[f[0]] - 1] : '';
       d[f[0]] = f[2] === 'n' ? (x === '' || x == null ? null : num_(x))
-        : x instanceof Date ? Utilities.formatDate(x, tz, f[0] === 'added' || f[0] === 'bidUpdated' ? 'yyyy-MM-dd HH:mm' : 'yyyy-MM-dd') : String(x == null ? '' : x).trim();
+        : x instanceof Date ? Utilities.formatDate(x, tz, ['added', 'bidUpdated', 'deskAt'].indexOf(f[0]) >= 0 ? 'yyyy-MM-dd HH:mm' : 'yyyy-MM-dd') : String(x == null ? '' : x).trim();
     });
     if (DEAL_STATUSES.indexOf(d.status) < 0) d.status = 'New';
     // Older rows: the sheet turned "3/1" into a date. Read beds/baths back out of the lead text instead.
@@ -2207,7 +2214,8 @@ function dealForGc_(id, key) {
   // Owner notes stay off this page; they can hold things meant only for Sam and Jack.
   const out = {
     id: d.id, k: d.key, address: d.address, sqft: d.sqft, bedsBaths: d.bedsBaths, yearBuilt: d.yearBuilt, photoLink: d.photoLink,
-    from: d.from, asking: d.asking, arv: d.arv, lead: d.lead,
+    from: d.from, asking: d.asking, offer: d.offer, arv: d.arv, lead: d.lead,
+    deskPhotos: d.deskPhotos, deskAsk: d.deskAsk, deskReview: d.deskReview, deskAt: d.deskAt,
     gcNotes: d.gcNotes, bidUpdated: d.bidUpdated, rehab: REHAB, rehabExtra: REHAB_EXTRA, extraLines: d.extraLines,
     budget: rehabBudget_(d),
     comps: compsFor_(d),
@@ -2218,11 +2226,11 @@ function dealForGc_(id, key) {
 }
 
 /**
- * How much rehab the deal can carry at the asking price, with the same math as the dashboard
+ * How much rehab the deal can carry at our offer (or the asking price, with no offer yet), with the same math as the dashboard
  * (target profit after hold & close, or the 70% rule), plus the Light / Medium / Heavy quick estimates.
  */
 function rehabBudget_(d) {
-  const arv = Number(d.arv) || 0, asking = Number(d.asking) || 0, sqft = Number(d.sqft) || 0;
+  const arv = Number(d.arv) || 0, asking = Number(d.offer) || Number(d.asking) || 0, sqft = Number(d.sqft) || 0;
   const holdPct = d.holdPct == null ? 10 : Number(d.holdPct) || 0;
   const target = d.targetProfit == null ? 30000 : Number(d.targetProfit) || 0;
   const is70 = d.method === '70';
@@ -2251,6 +2259,36 @@ function submitBid(id, key, bid) {
     sh.getRange(row, cols.bidUpdated).setValue(when);
     const st = sh.getRange(row, cols.status).getValue();
     if (st === 'New' || st === 'Sent to GC' || st === '') sh.getRange(row, cols.status).setValue('Bid in');
+    return when;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Called from the GC's desk review page. Saves his quick answers; never touches the rehab lines. */
+function submitDesk(id, key, a) {
+  a = a || {};
+  if (['Yes', 'No', 'Only if cheaper'].indexOf(a.worth) < 0) throw new Error('Pick an answer for "Worth a walk?" first.');
+  const line = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const d = dealForGc_(id, key);
+    if (!d) throw new Error('This link isn\'t valid anymore. Ask Sam for a new one.');
+    const rehab = ['About right', 'Too low', 'Too high'].indexOf(a.rehab) >= 0 ? a.rehab : '';
+    const num = a.number === '' || a.number == null ? 0 : Math.max(0, Math.min(5e6, Math.round(num_(a.number))));
+    const ask = line(String(d.deskAsk || '').split('|')[0], 200);
+    const out = ['Worth a walk? ' + a.worth];
+    if (ask && a.ask) out.push(ask + ' ' + line(a.ask, 60));
+    if (rehab || num) out.push('Our rehab guess: ' + [rehab, num ? 'he says $' + num.toLocaleString('en-US') : ''].filter(Boolean).join(', '));
+    if (line(a.missed, 1000)) out.push('Anything missed: ' + line(a.missed, 1000));
+    const sh = dealsSheet_(), row = findDealRow_(sh, id), cols = dealCols_(sh);
+    const when = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+    const changes = { deskReview: out.join('\n') };
+    const st = sh.getRange(row, cols.status).getValue();
+    if (st === 'New' || st === '') changes.status = 'Sent to GC';
+    writeDeal_(sh, row, changes);
+    sh.getRange(row, cols.deskAt).setValue(when);
     return when;
   } finally {
     lock.releaseLock();
