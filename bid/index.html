@@ -162,14 +162,23 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       return m ? Math.round(parseFloat(m[1]) * (m[2] ? 1e3 : 1)) : NaN;
     };
 
+    // ?offer=110000 in the link runs the page at our planned offer instead of the asking price.
+    var offer = numIn(q.get("offer")) || 0;
+    D.price = offer || D.asking;
+    var at = offer ? "our planned offer" : "asking price", atShort = offer ? "our offer" : "asking";
+
     // Which ARV the page runs on: the deal's own, the likely appraisal, or the appraisal-safe number.
     var arvPick = "deal";
     D.dealArv = D.arv;
     function runArv() {
       var A = D.appraisal || {}, B = D.budget || {};
       D.arv = arvPick === "appr" ? A.est : arvPick === "safe" ? A.safe : D.dealArv;
-      if (D.arv && D.asking) B.max = Math.round(B.method === "70" ? D.arv * 0.7 - D.asking : D.arv - D.asking - D.arv * (B.holdPct || 0) / 100 - B.target);
+      if (D.arv && D.price) B.max = Math.round(B.method === "70" ? D.arv * 0.7 - D.price : D.arv - D.price - D.arv * (B.holdPct || 0) / 100 - B.target);
+      roundMax();
     }
+    // Round down to the nearest $500 so the budget reads as a plain target.
+    function roundMax() { var B = D.budget; if (B && B.max != null) B.max = Math.floor(B.max / 500) * 500; }
+    if (offer) runArv(); else roundMax();
     document.addEventListener("click", function (e) {
       var b = e.target.closest && e.target.closest("[data-arv]");
       if (!b) return;
@@ -182,7 +191,7 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
     function budgetHtml(D) {
       var B = D.budget || {}, tiers = B.tiers || [], h = '<section class="budget" id="budget">';
       var A = D.appraisal;
-      if (A && A.est && D.dealArv && D.asking) {
+      if (A && A.est && D.dealArv && D.price) {
         var opts = [["deal", "Deal ARV", D.dealArv], ["appr", "Likely appraisal", A.est]].concat(A.safe ? [["safe", "Appraisal-safe", A.safe]] : []);
         h += '<div class="arvseg" role="group" aria-label="Which ARV to run">' + opts.map(function (o) {
           return '<button type="button" data-arv="' + o[0] + '" aria-pressed="' + (o[0] === arvPick) + '"><span>' + o[1] + "</span><b>" + money(o[2]) + "</b></button>"; }).join("") + "</div>" +
@@ -190,21 +199,22 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
           (A.odds != null ? ': the ' + money(D.dealArv) + ' deal ARV has about a <b style="color:var(--ink)">' + A.odds + "% chance</b> of appraising" : "") + ". Switch to see the budget at each.</p>";
       }
       if (B.max != null && B.max > 0) {
-        h += '<h2>Rehab budget</h2><p class="big">Up to ' + money(B.max) + '</p>' +
-          '<p class="sub">That\'s what the repairs can cost for this house to work at the ' + money(D.asking) + ' asking price' +
-          (B.method === "70" ? " (70% rule)." : ", after our holding and closing costs and margin.") +
-          ' If it really needs more than that, put the real number in. It tells us what to offer instead.</p>';
+        h += '<h2>Keep rehab under</h2><p class="big">' + money(B.max) + '</p>' +
+          '<p class="sub">If we buy at ' + money(D.price) + ' (' + atShort + ') and sell at ' + money(D.arv) +
+          (B.method === "70" ? ", that fits our 70% rule." : ", that hits our " + money(B.target) + " profit goal after costs.") +
+          ' If it needs more, put in the real number. We\'ll lower our offer.</p>';
       } else if (B.max != null) {
-        h += '<h2>Rehab budget</h2><p class="big neg">No room at asking</p><p class="sub">At the ' + money(D.asking) + ' asking price there\'s nothing left for repairs once our holding costs and margin are in. Give us your honest number and we\'ll use it to negotiate the price down.</p>';
+        h += '<h2>Rehab budget</h2><p class="big neg">No room at ' + atShort + '</p><p class="sub">At ' + (offer ? "" : "the ") + money(D.price) + (offer ? ", " : " ") + at + (offer ? "," : "") + ' there\'s nothing left for repairs once our holding costs and margin are in. Give us your honest number and we\'ll use it to negotiate the price down.</p>';
       } else {
         h += '<h2>The deal</h2><p class="sub">We don\'t have the asking price and after-repair value yet, so there\'s no budget to aim for. Give us your honest number.</p>';
       }
       var cell = function (l, v) { return v ? "<div><span>" + l + "</span><b>" + v + "</b></div>" : ""; };
-      var deal = cell("From", esc(D.from || ""));
-      if (D.arv && D.asking) h += '<h2 style="margin-top:18px">The numbers</h2><table class="pl" id="pl"></table>';
+      var deal = cell("From", esc(D.from || "")) + (offer && D.asking ? cell("They're asking", money(D.asking)) : "");
+      if (D.arv && D.price) h += '<h2 style="margin-top:18px">The numbers</h2><table class="pl" id="pl"></table>';
       else deal = cell("Asking", D.asking ? money(D.asking) : "") + cell("After repair (ARV)", D.arv ? money(D.arv) : "") + deal;
       if (deal) h += '<div class="deal">' + deal + "</div>";
-      if (tiers.length) {
+      // The per-square-foot guesses are only useful until real lines are filled in.
+      if (tiers.length && !(D.rehab || []).some(function (x) { return D[x[0]] != null; })) {
         h += '<p class="m" style="margin-top:16px"><b style="color:var(--ink)">Quick estimates</b> by square footage, before anyone walks it:</p><div class="tiers">' +
           tiers.map(function (t) {
             var fit = B.max != null ? (t.total <= B.max ? "fits" : "over") : "";
@@ -262,7 +272,7 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       '<button type="button" class="act" id="cat-add" style="padding:8px 14px;font-size:14px;display:none">Add</button>' +
       '</div>';
 
-    h += '<label class="lbl" for="notes">Notes</label><textarea id="notes" rows="4" maxlength="2000" placeholder="Anything we should know: big unknowns, what you\'d want to see in person, timing…">' + esc(D.gcNotes) + "</textarea>";
+    h += '<label class="lbl" for="notes">Notes</label><textarea id="notes" rows="' + Math.max(4, String(D.gcNotes || "").split("\n").length + 1) + '" maxlength="2000" placeholder="Anything we should know: big unknowns, what you\'d want to see in person, timing…">' + esc(D.gcNotes) + "</textarea>";
     h += '<div id="msg">' + (D.bidUpdated ? '<p class="m">Last sent ' + esc(D.bidUpdated) + ".</p>" : "") + "</div>";
     h += '<div class="dock"><div class="dock-in"><div class="total"><span>Total</span><b id="total">$0</b><small id="vs" hidden></small></div><button type="submit" class="act primary" id="send">' + (D.bidUpdated ? "Send updated bid" : "Send bid") + "</button></div></div></form>";
     $("app").innerHTML = h;
@@ -316,15 +326,15 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       var tiers = B.tiers || [], guess = tiers.filter(function (x) { return x.name === B.level; })[0];
       var est = !t && guess, rehab = t || (guess ? guess.total : 0);
       var is70 = B.method === "70", hold = Math.round(D.arv * (B.holdPct || 0) / 100);
-      var profit = Math.round(D.arv - D.asking - rehab - (is70 ? 0 : hold));
+      var profit = Math.round(D.arv - D.price - rehab - (is70 ? 0 : hold));
       var max = Math.round(is70 ? D.arv * 0.7 - rehab : D.arv - rehab - hold - B.target);
       var row = function (l, v, cls) { return "<tr" + (cls ? ' class="' + cls + '"' : "") + "><td>" + l + "</td><td>" + v + "</td></tr>"; };
       el.innerHTML =
         row("Sale price <small>(ARV)</small>", money(D.arv)) +
-        row("Purchase <small>(asking)</small>", "−" + money(D.asking)) +
+        row("Purchase <small>(" + atShort + ")</small>", "−" + money(D.price)) +
         row("Rehab <small>(" + (est ? esc(B.level) + " estimate until your numbers are in" : "your numbers") + ")</small>", "−" + money(rehab)) +
         (is70 ? "" : row("Holding &amp; closing <small>(" + B.holdPct + "% of ARV)</small>", "−" + money(hold))) +
-        '<tr class="sum"><td>' + (is70 ? "Spread" : "Profit") + ' at asking</td><td class="' + (profit >= 0 ? "pos" : "neg") + '">' + (profit < 0 ? "−" : "") + money(Math.abs(profit)) + "</td></tr>" +
+        '<tr class="sum"><td>' + (is70 ? "Spread" : "Profit") + ' at ' + atShort + '</td><td class="' + (profit >= 0 ? "pos" : "neg") + '">' + (profit < 0 ? "−" : "") + money(Math.abs(profit)) + "</td></tr>" +
         row(is70 ? "Most we'd pay <small>(70% rule)</small>" : "Most we'd pay <small>(to clear " + money(B.target) + " profit)</small>", max > 0 ? money(max) : "Pass", "max");
     }
     function showTotal() {
