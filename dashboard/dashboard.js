@@ -1038,7 +1038,7 @@
       var cols = [];
       if (M.asking) cols.push({ h: "At asking", c: atPrice(M, M.asking) });
       if (M.max > 0) cols.push({ h: "At your max", c: atPrice(M, M.max), max: true });
-      var tv = offerTry[d.id] || "", T = tryCells(M, tv);
+      var tv = offerTry[d.id] || (d.offer ? money(d.offer) : ""), T = tryCells(M, tv);
       var cell = function (c, k, extra) { return "<td" + (extra || "") + ">" + (c ? c[k] : "—") + "</td>"; };
       var row = function (label, k, cls) {
         return '<tr class="' + (cls || "") + '"><td>' + label + "</td>" + cols.map(function (o) { return cell(o.c, k, k === "profit" ? ' class="' + o.c.cls + '"' : ""); }).join("") +
@@ -1153,6 +1153,20 @@
     if (!DEALS.bidUrl || !d.key) return "";
     return DEALS.bidUrl + (DEALS.bidUrl.indexOf("?") < 0 ? "?" : "&") + "bid=" + encodeURIComponent(d.id) + "&k=" + encodeURIComponent(d.key);
   }
+  // The quick version that goes out first: a few photos and three taps, no bid.
+  function deskText(d, link) {
+    var st = String(d.address || "").split(",")[0].trim();
+    return "Hey " + (DEALS.gcName || "there") + ", got a possible flip" + (st ? " at " + st : "") + ". No need to drive out yet, can you look at the pics and tell me if it's worth a walk? Takes a minute: " + link;
+  }
+  function sendBox(title, body, link) {
+    var gc = digits(DEALS.gcPhone);
+    var sms = gc ? smsHref([gc], body) : (isIOS ? "sms:&body=" : "sms:?body=") + encodeURIComponent(body);
+    return '<div class="h3"><span>' + title + '</span></div>' +
+      '<p class="lead-raw" style="margin:0">' + esc(body) + "</p>" +
+      '<div class="gclink"><input type="text" readonly value="' + esc(link) + '" aria-label="' + title + ' link"><button type="button" class="act" data-gc-copy>Copy</button>' +
+      '<a class="act" data-gc-preview href="' + esc(link + "&preview=1") + '" target="_blank" rel="noopener">Preview his page</a>' +
+      '<a class="act primary" data-gc-text href="' + esc(sms) + '">' + IC.text + "Text " + esc(DEALS.gcName || "GC") + "</a></div>";
+  }
   function extraRow(p) {
     return '<div class="line" data-xrow><input type="text" class="x-label" placeholder="Category" maxlength="60" value="' + esc(p.label || "") + '" aria-label="Category">' +
       '<span class="money"><span>$</span><input type="text" class="x-val" inputmode="decimal" autocomplete="off" value="' + (p.value == null ? "" : esc(Number(p.value).toLocaleString("en-US"))) + '" aria-label="Amount"></span>' +
@@ -1202,7 +1216,7 @@
     s += '<div class="h3"><span>Offer math</span><span class="seg" role="group" aria-label="How to figure the max offer">' +
       '<button type="button" data-method="profit" aria-pressed="' + (d.method !== "70") + '">Target profit</button>' +
       '<button type="button" data-method="70" aria-pressed="' + (d.method === "70") + '">70% rule</button></span></div>';
-    s += '<div class="fields">' + fld("holdPct", "Hold & close %", d.holdPct == null ? 10 : d.holdPct, "p") + fld("targetProfit", "Target profit", d.targetProfit == null ? 30000 : d.targetProfit, "n").replace("<label ", d.method === "70" ? "<label hidden " : "<label ") + "</div>";
+    s += '<div class="fields">' + fld("holdPct", "Hold & close %", d.holdPct == null ? 10 : d.holdPct, "p") + fld("targetProfit", "Target profit", d.targetProfit == null ? 30000 : d.targetProfit, "n").replace("<label ", d.method === "70" ? "<label hidden " : "<label ") + fld("offer", "Our offer", d.offer, "n") + "</div>";
     s += '<div class="save-bar" style="margin:0 0 4px"><span class="seg" role="group" aria-label="ARV the math runs on">' + ARV_VIEWS.map(function (o) {
       return '<button type="button" data-arv-view="' + o[0] + '" aria-pressed="' + (o[0] === av) + '">' + o[1] + "</button>"; }).join("") +
       '</span><span class="m">Run the math on the deal\'s ARV or on what an appraiser would likely say. To use your own number, change the ARV on House &amp; comps and pick Deal ARV.</span></div>';
@@ -1247,15 +1261,14 @@
     s += panel("gc");
 
     if (link) {
-      var body = gcText(d, link);
-      var gc = digits(DEALS.gcPhone);
-      var sms = gc ? smsHref([gc], body) : (isIOS ? "sms:&body=" : "sms:?body=") + encodeURIComponent(body);
-      s += '<div class="h3"><span>What ' + esc(DEALS.gcName || "your GC") + ' gets</span></div>' +
-        '<p class="lead-raw" style="margin:0">' + esc(body) + "</p>" +
-        '<div class="gclink"><input type="text" readonly value="' + esc(link) + '" aria-label="GC bid link"><button type="button" class="act" data-gc-copy>Copy</button>' +
-        '<a class="act" data-gc-preview href="' + esc(link + "&preview=1") + '" target="_blank" rel="noopener">Preview his page</a>' +
-        '<a class="act primary" data-gc-text href="' + esc(sms) + '">' + IC.text + "Text " + esc(DEALS.gcName || "GC") + "</a></div>" +
-        '<p class="m" style="margin:6px 0 0">His page shows the deal (asking, ARV, the wholesaler\'s text), the rehab budget that works at asking, and the same Deal ARV / Likely appraisal / Appraisal-safe switch, but not your notes. Unsaved changes get saved when you preview or text.</p>';
+      var dlink = link + "&desk=1";
+      if (d.deskAt) s += '<div class="h3"><span>His quick answers</span><span class="m">' + esc(d.deskAt) + '</span></div><p class="lead-raw" style="margin:0">' + esc(d.deskReview) + "</p>";
+      s += sendBox("Desk review: worth a walk?", deskText(d, dlink), dlink) +
+        '<details style="margin-top:10px"><summary class="linkbtn">Photos and question on the desk review</summary>' +
+        '<label class="m" style="display:block;margin-top:8px">Photos, one per line: image link | caption. Add | 51,31 to zoom in on a spot (percent across, percent down).<textarea data-f="deskPhotos" rows="4" maxlength="2000">' + esc(d.deskPhotos) + "</textarea></label>" +
+        '<label class="m" style="display:block;margin-top:8px">One thing to ask about: question | answer | answer | answer<textarea data-f="deskAsk" rows="2" maxlength="300" placeholder="Does the ceiling stain look old or active? | Looks old | Looks active | Can\'t tell">' + esc(d.deskAsk) + "</textarea></label></details>" +
+        sendBox("Full bid: after he walks it", gcText(d, link), link) +
+        '<p class="m" style="margin:6px 0 0">Both pages run on <b>Our offer</b> from the Numbers tab, or the asking price if that\'s blank. He sees the deal but not your notes. Unsaved changes get saved when you preview or text.</p>';
     } else {
       s += '<p class="m" style="margin:6px 0 0">To get a bid link for your GC, finish the Deals setup in the README (the second deployment and <b>BID_URL</b>). Until then, type the rehab numbers in here.</p>';
     }
@@ -1861,7 +1874,8 @@
       var M = dealMath(x), C = compCheck(x), at = ' data-open-deal="' + esc(x.id) + '"';
       var arvFlag = C.n && C.diff != null && C.diff > 0.1;
       var sub = [x.asking ? "Asking " + money(x.asking) : "", M.ready ? (M.word ? M.word + ", " : "") + (M.max > 0 ? "max " + money(M.max) : "no price works") : "", arvFlag ? "ARV " + pct(C.diff) + " over comps" : ""];
-      if (x.status === "Bid in") add(0, "Bid in", (DEALS.gcName || "GC") + "'s numbers are in: " + (x.address || x.id), sub, go("deals", "Review", at), { order: 0 });
+      if (x.deskAt && (x.status === "New" || x.status === "Sent to GC")) add(0, "Desk review in", (DEALS.gcName || "GC") + " looked at " + (x.address || x.id), [String(x.deskReview || "").split("\n")[0]].concat(sub), go("deals", "Review", at), { order: 0 });
+      else if (x.status === "Bid in") add(0, "Bid in", (DEALS.gcName || "GC") + "'s numbers are in: " + (x.address || x.id), sub, go("deals", "Review", at), { order: 0 });
       else if (x.status === "New") add(arvFlag ? 0 : 1, arvFlag ? "New lead · ARV looks high" : "New lead", x.address || "No address yet", sub, go("deals", "Open", at), { order: 1 });
       else if (arvFlag && (x.status === "Sent to GC")) add(1, "ARV looks high", x.address || x.id, sub, go("deals", "Open", at));
     });
@@ -2771,7 +2785,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-08j"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-18a"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };

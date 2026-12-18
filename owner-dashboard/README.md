@@ -97,6 +97,8 @@ Bid links look like `…/fund-rentals/bid/?bid=D261105-cd34&k=…`. David opens 
 
 Deals and comps live in their own sheet, **Fund Deals (all years)** in the Fund Worldwide folder (`DEALS_SHEET_ID`), so nothing moves when the P&L rolls over to a new year. The first time the dashboard loads after the Nov 2026 update, the *Owner Deals* and *Owner Comps* tabs are copied there from the P&L, and the old tabs are renamed "… (moved)".
 
+**Desk review (goes out first):** the same link with `&desk=1` is a one-minute page: a few photos, *Worth a walk?*, one question about the house, and whether your rehab guess looks right. His answers show on the deal's *Send to David* tab and on Today. They never change the rehab lines. Set the photos and the question on that tab. Both pages run on **Our offer** (Numbers tab), or the asking price if it's blank.
+
 **Cutting off a bid link:** change that deal's *GC link key* cell in the Owner Deals tab. The old link stops working and the dashboard shows the new one.
 
 ### How a new lead gets its first read
