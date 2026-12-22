@@ -883,7 +883,7 @@
   var dealFilter = "active";
   var dealSort = "best";    // "best" = furthest under your max offer first; "new" = newest first
   // [field, label, kind]: "n" = dollars or a count, "y" = a year (no comma), "p" = a percent, "wide" = full-width text
-  var LEAD_FIELDS = [["address", "Address", "wide"], ["from", "From (wholesaler)"], ["asking", "Asking", "n"], ["arv", "ARV", "n"], ["sqft", "Sq ft", "n"], ["bedsBaths", "Beds/Baths"], ["yearBuilt", "Year built", "y"], ["photoLink", "Listing / photos link", "wide"]];
+  var LEAD_FIELDS = [["address", "Address", "wide"], ["from", "From (wholesaler)"], ["asking", "Asking", "n"], ["arv", "ARV", "n"], ["sqft", "Sq ft", "n"], ["bedsBaths", "Beds/Baths"], ["yearBuilt", "Year built", "y"], ["assessed", "Assessed value", "n"], ["photoLink", "Listing / photos link", "wide"]];
   var DEAL_PILL = { "New": "mid", "Sent to GC": "prog", "Bid in": "pos", "Offer made": "prog", "Under contract": "pos", "Passed": "plain", "Closed": "plain" };
   var dealDone = function (st) { return st === "Passed" || st === "Closed"; };
   var errText = function (err) { return (err && err.message) || String(err); };
@@ -1084,23 +1084,25 @@
   }
   function noCash(d, view) {
     var M = dealMath(d), P = appraiserCheck(d), md = MARKET.data || {};
-    var R = Object.assign({ RATE: 0.07, YEARS: 20, TAX_RATE: 0.02, INSURANCE: 100, CAPEX: 0.05, RESERVES: 0.30 }, md.rental || {});
+    var R = Object.assign({ RATE: 0.07, YEARS: 20, TAX_RATE: 0.0225, INSURANCE: 100, CAPEX: 0.05, RESERVES: 0.30 }, md.rental || {});
     var F = Object.assign({ BUY_CLOSING: 0.03, UTILITIES: 150 }, md.flip || {});
     // Refi on the value picked above the math (Deal ARV / Likely appraisal / Appraisal-safe).
     var value = P && view === "appr" ? P.est : P && view !== "deal" ? P.safe : M.arv;
     if (!value || !M.rehab) return null;
     var loan = Math.round(value * NOCASH.LTV), refi = Math.round(loan * NOCASH.REFI_COST);
-    var holdPer = NOCASH.HOLD_MONTHS * (R.INSURANCE + F.UTILITIES), holdTax = NOCASH.HOLD_MONTHS * R.TAX_RATE / 12;
+    var taxMo = (d.assessed || M.asking || M.arv) * R.TAX_RATE / 12, holdPer = NOCASH.HOLD_MONTHS * (R.INSURANCE + F.UTILITIES + taxMo);
     // Price where everything we put in (price, closing, rehab, holding, refi costs) equals the new loan.
-    var max = Math.floor((loan - M.rehab - holdPer - refi) / (1 + F.BUY_CLOSING + holdTax) / 500) * 500;
+    var max = Math.floor((loan - M.rehab - holdPer - refi) / (1 + F.BUY_CLOSING) / 500) * 500;
     var G = rentGuess(d), pi = pmt(loan, R.RATE, R.YEARS);
     var at = function (price) {
-      var allIn = Math.round(price * (1 + F.BUY_CLOSING + holdTax) + M.rehab + holdPer + refi), left = allIn - loan, o = { price: price, allIn: allIn, left: left };
-      if (G) o.cf = Math.round(G.rent - price * R.TAX_RATE / 12 - R.INSURANCE - G.rent * (R.RESERVES + R.CAPEX) - pi);
+      var allIn = Math.round(price * (1 + F.BUY_CLOSING) + M.rehab + holdPer + refi), left = allIn - loan, o = { price: price, allIn: allIn, left: left };
+      if (G) o.cf = Math.round(G.rent - taxMo - R.INSURANCE - G.rent * (R.RESERVES + R.CAPEX) - pi);
       return o;
     };
-    return { value: value, basis: P && view === "appr" ? "likely appraisal" : P && view !== "deal" ? "appraisal-safe value" : "deal ARV", loan: loan, refi: refi, max: max, pi: Math.round(pi), G: G, R: R, ask: M.asking ? at(M.asking) : null, top: max > 0 ? at(max) : null, rehab: M.rehab, est: M.est };
+    return { value: value, basis: P && view === "appr" ? "likely appraisal" : P && view !== "deal" ? "appraisal-safe value" : "deal ARV", loan: loan, refi: refi, max: max, pi: Math.round(pi), G: G, R: R, ask: M.asking ? at(M.asking) : null, top: max > 0 ? at(max) : null, rehab: M.rehab, est: M.est, taxMo: Math.round(taxMo) };
   }
+  // Property tax follows the county's assessed value. Without one we stand in the asking price and say so.
+  function taxNote(assessed) { return assessed ? "on " + money(assessed) + " assessed" : "not checked: add the assessed value"; }
   function brrrrHtml(d, view) {
     var N = noCash(d, view);
     if (!N) return "";
@@ -1122,7 +1124,7 @@
         row("Cash flow after refi", cf) + "</tbody></table></div>" : "") +
       '<p class="m how">Refi at ' + Math.round(NOCASH.LTV * 100) + "% of " + money(N.value) + " (" + N.basis + "; switch above to run another value)" +
       ". All-in = price + " + Math.round(((MARKET.data || {}).flip || {}).BUY_CLOSING * 100 || 3) + "% closing + " + money(N.rehab) + " rehab" + (N.est ? " (estimate)" : "") + " + " + NOCASH.HOLD_MONTHS + " months of tax, insurance and utilities + " + money(N.refi) + " refi costs. " +
-      (N.G ? "Cash flow uses " + money(N.G.rent) + "/mo rent (middle of our " + N.G.n + " " + N.G.beds + "-bed rentals), less tax, insurance, " + Math.round((N.R.RESERVES + N.R.CAPEX) * 100) + "% for repairs, vacancy and replacements, and the " + money(N.pi) + "/mo loan (" + (N.R.RATE * 100).toFixed(1).replace(/\.0$/, "") + "%, " + N.R.YEARS + " years)."
+      (N.G ? "Cash flow uses " + money(N.G.rent) + "/mo rent (middle of our " + N.G.n + " " + N.G.beds + "-bed rentals), less " + money(N.taxMo) + "/mo tax (" + taxNote(d.assessed) + "), insurance, " + Math.round((N.R.RESERVES + N.R.CAPEX) * 100) + "% for repairs, vacancy and replacements, and the " + money(N.pi) + "/mo loan (" + (N.R.RATE * 100).toFixed(1).replace(/\.0$/, "") + "%, " + N.R.YEARS + " years)."
         : "Add beds/baths to estimate rent and cash flow.") + "</p>";
   }
   // The bottom line, pinned above the tabs so it's there whatever you're looking at.
@@ -2280,7 +2282,9 @@
   function openMarket() { if (!MARKET.data && !MARKET.loading && !MARKET.err) loadMarket(false); }
   function drawMarket() { var el = $("marketCard"); if (el) el.outerHTML = marketCard(); }
   // How far under asking our max offer sits (0.2 = needs 20% off). null when there's no read.
-  var VERDICT_ORDER = { Offer: 0, Watch: 1, Pass: 2 };
+  var VERDICT_ORDER = { Offer: 0, Watch: 1, "Sheriff sale": 2, Pass: 3 };
+  // What a home is judged at: the likely winning bid for a sheriff sale, else the asking price.
+  function mkPrice(m) { return m.likelyBid || m.price; }
   function marketSort(rows) {
     var working = function (m) { return m.stage && m.stage !== "New" ? 0 : 1; };
     return rows.slice().sort(function (a, b) {
@@ -2293,27 +2297,27 @@
   function marketRow(m) {
     var r = m.read || {}, mo = r.motivation || {}, street = m.address.split(",")[0];
     var listing = m.url || "https://www.zillow.com/homes/" + encodeURIComponent(m.address.replace(/[,#]/g, " ").replace(/\s+/g, "-")) + "_rb/";
-    var pill = { Offer: "pos", Watch: "mid", Pass: "plain" }[r.verdict] || "plain";
+    var pill = { Offer: "pos", Watch: "mid", Pass: "plain", "Sheriff sale": "prog" }[r.verdict] || "plain";
     var area = (COMPS.areaNames || {})[m.zip];
-    var facts = [money(m.price), m.beds != null ? m.beds + " bd / " + (m.baths != null ? m.baths : "?") + " ba" : "", m.sqft ? m.sqft.toLocaleString("en-US") + " sq ft" : "", m.type !== "Single Family" ? "multi-unit" : "", area || ""].filter(Boolean);
+    var facts = [m.source === "Sheriff sale" ? "opening bid " + money(m.price) + (m.likelyBid ? ", likely " + money(m.likelyBid) : "") : money(m.price), m.beds != null ? m.beds + " bd / " + (m.baths != null ? m.baths : "?") + " ba" : "", m.sqft ? m.sqft.toLocaleString("en-US") + " sq ft" : "", m.type !== "Single Family" ? "multi-unit" : "", area || ""].filter(Boolean);
     var f = r.flip, re = r.rental;
     var flipBox = '<div class="mk-read-box' + (r.fit === "flip" ? " fit" : "") + '"><span class="l">Flip' + (r.fit === "flip" ? " · fits" : "") + "</span>" +
       (f ? "<b>" + (f.max > 0 ? "Works up to " + money(f.max) : "Doesn't work") + (f.solid === false && f.max > 0 ? ' <span class="pill plain">rough</span>' : "") + '</b><span class="m">ARV ' + money(f.arv) + " (" + f.compN + " comp" + (f.compN === 1 ? "" : "s") + (f.compN < 3 ? ", thin" : "") + "), " + f.tier.toLowerCase() + " rehab " + money(f.rehab) + (f.multi ? "; single-family comps, so a rough guess for a multi-unit" : "") + "</span>"
         : '<span class="m">' + (!m.sqft ? "No size listed" : "No comps in " + esc(m.zip)) + "</span>") + "</div>";
     var rentBox = '<div class="mk-read-box' + (r.fit === "rental" ? " fit" : "") + '"><span class="l">Rental' + (r.fit === "rental" ? " · fits" : "") + "</span>" +
-      (re ? "<b>" + (re.max > 0 ? "Works up to " + money(re.max) : "Doesn't work") + '</b><span class="m">Rent ~' + money(re.rent) + "/mo (" + esc(re.basis) + "). At asking: " + (re.cashFlow >= 0 ? money(re.cashFlow) : "−" + money(-re.cashFlow)) + "/mo cash flow, rent-to-price " + (re.ratio ? (re.ratio * 100).toFixed(2) + "%" : "—") + "</span>"
+      (re ? "<b>" + (re.max > 0 ? "Works up to " + money(re.max) : "Doesn't work") + '</b><span class="m">Rent ~' + money(re.rent) + "/mo (" + esc(re.basis) + "). Tax " + taxNote(m.assessed) + ". " + (m.likelyBid ? "At the likely bid: " : "At asking: ") + (re.cashFlow >= 0 ? money(re.cashFlow) : "−" + money(-re.cashFlow)) + "/mo cash flow, rent-to-price " + (re.ratio ? (re.ratio * 100).toFixed(2) + "%" : "—") + "</span>"
         : '<span class="m">No rents on file to compare</span>') + "</div>";
     var hist = (r.events || []).slice().reverse().map(function (e) { return "<li>" + esc(shortDate(e.date)) + " · " + esc(e.kind.replace(/^./, function (c) { return c.toUpperCase(); })) + (e.price ? " " + money(e.price) : "") + "</li>"; }).join("");
     return '<div class="mk"><div class="mk-top"><a href="' + esc(listing) + '" target="_blank" rel="noopener">' + esc(street) + ' <span class="mk-zip">' + esc(m.zip) + '</span></a><span class="mk-top-r">' + mkStar(m) + '<span class="pill ' + pill + '">' + esc(r.verdict || "Watch") + "</span></span></div>" + (MKV.compact ? '<button type="button" class="linkbtn mk-less" data-mk-open="' + esc(m.id) + '">Show less</button>' : "") +
       '<p class="m">' + esc(facts.join(" · ")) + "</p>" +
       (mo.why && mo.why.length ? '<p class="mk-mot"><b>' + esc(mo.level) + " motivation.</b> " + esc(mo.why.join(" · ")) + "</p>" : '<p class="mk-mot"><b>Low motivation.</b> Little sign the seller is pressed.</p>') +
       econGlance(m) + '<div class="mk-reads">' + flipBox + rentBox + "</div>" +
-      (r.open ? '<p class="mk-offer">Open <b>' + money(r.open) + "</b> · walk away <b>" + money(r.walk) + "</b>" + (r.walk >= m.price ? ' <span class="m">(asking)</span>' : "") + "</p>" : "") +
+      (r.open ? '<p class="mk-offer">Open <b>' + money(r.open) + "</b> · walk away <b>" + money(r.walk) + "</b>" + (r.walk >= m.price && !m.likelyBid ? ' <span class="m">(asking)</span>' : "") + "</p>" : "") +
       '<p class="m">' + esc(r.reason || "") + "</p>" +
       ((hist || m.remarks) ? '<details class="paste"><summary class="linkbtn">Listing and price history</summary>' + (m.remarks ? '<p class="mk-notes">' + esc(m.remarks) + "</p>" : "") + (hist ? '<ul class="mk-hist">' + hist + "</ul>" : "") +
         (m.agent ? '<p class="m">Agent: ' + esc(m.agent) + (m.agentPhone ? " " + esc(m.agentPhone) : "") + "</p>" : "") + "</details>" : "") +
       (m.notes ? '<p class="mk-notes">' + esc(m.notes) + "</p>" : "") +
-      '<details class="paste mk-edit"><summary class="linkbtn">' + (m.stage !== "New" ? esc(m.stage) + " · " : "") + 'Notes and stage</summary><textarea rows="3" maxlength="2000" aria-label="Notes">' + esc(m.notes) + '</textarea><div class="save-bar"><select aria-label="Stage">' +
+      '<details class="paste mk-edit"><summary class="linkbtn">' + (m.stage !== "New" ? esc(m.stage) + " · " : "") + 'Notes and stage</summary><textarea rows="3" maxlength="2000" aria-label="Notes">' + esc(m.notes) + '</textarea><div class="save-bar"><input data-mk-assessed type="text" inputmode="numeric" placeholder="Assessed value" aria-label="Assessed value" value="' + (m.assessed ? m.assessed.toLocaleString("en-US") : "") + '"><select aria-label="Stage">' +
         ((MARKET.data || {}).stages || ["New"]).map(function (x) { return "<option" + (x === m.stage ? " selected" : "") + ">" + x + "</option>"; }).join("") + '</select><button type="button" class="act" data-market-save="' + esc(m.id) + '">Save</button></div></details>' +
       '<div class="mk-acts"><a class="act primary" href="' + esc(listing) + '" target="_blank" rel="noopener">View listing</a>' + (m.dealId ? '<span class="pill prog">Bid requested</span>' : '<button type="button" class="act" data-market-deal="' + esc(m.id) + '">Get David\'s bid</button>') +
       (m.agentPhone ? '<a class="act" href="tel:' + esc(m.agentPhone.replace(/[^\d+]/g, "")) + '">Call ' + esc((m.agent || "agent").split(" ")[0]) + "</a>" : "") +
@@ -2330,9 +2334,9 @@
     return { rate: pick("rate", R.RATE), down: pick("down", R.DOWN), years: pick("years", R.YEARS), minProfit: pick("minProfit", F.MIN_PROFIT), minCash: pick("minCash", R.MIN_CASH_FLOW) };
   }
   function pmt(loan, rate, years) { var r = rate / 12, n = years * 12; return !loan || !n ? 0 : r ? loan * r / (1 - Math.pow(1 + r, -n)) : loan / n; }
-  // x: price, arv, rehab, minProfit. R = CONFIG.RENTAL (tax, insurance), F = CONFIG.FLIP.
+  // x: price, taxBase (assessed value, else asking), arv, rehab, minProfit. R = CONFIG.RENTAL (tax, insurance), F = CONFIG.FLIP.
   function flipCalc(x, R, F) {
-    var o = { closing: x.price * F.BUY_CLOSING, hold: F.HOLD_MONTHS * (x.price * R.TAX_RATE / 12 + R.INSURANCE + F.UTILITIES), sell: x.arv * F.SELL };
+    var o = { closing: x.price * F.BUY_CLOSING, hold: F.HOLD_MONTHS * (x.taxBase * R.TAX_RATE / 12 + R.INSURANCE + F.UTILITIES), sell: x.arv * F.SELL };
     o.cashIn = x.price + o.closing + x.rehab + o.hold;
     o.profit = x.arv - o.cashIn - o.sell;
     o.roi = o.profit / o.cashIn; o.pctArv = o.profit / x.arv;
@@ -2341,7 +2345,7 @@
   }
   // x: price, down (share), rate, years, rent, rehab, units, minCash (per door).
   function rentCalc(x, R, F) {
-    var o = { down: x.price * x.down, tax: x.price * R.TAX_RATE / 12, ins: R.INSURANCE, reserves: x.rent * R.RESERVES, capex: x.rent * (R.CAPEX || 0) };
+    var o = { down: x.price * x.down, tax: x.taxBase * R.TAX_RATE / 12, ins: R.INSURANCE, reserves: x.rent * R.RESERVES, capex: x.rent * (R.CAPEX || 0) };
     o.loan = x.price - o.down; o.pi = pmt(o.loan, x.rate, x.years);
     o.noi = x.rent - o.tax - o.ins - o.reserves - o.capex; o.cashFlow = o.noi - o.pi;
     o.closing = x.price * F.BUY_CLOSING; o.cashIn = o.down + o.closing + x.rehab;
@@ -2350,11 +2354,11 @@
     return o;
   }
   var ECON_PILL = { Works: "pos", Close: "mid", "Doesn't work": "neg" };
-  function startPrice(m) { var r = m.read || {}; return Math.min(r.open || m.price, m.price); }
+  function startPrice(m) { var r = m.read || {}; return Math.min(r.open || mkPrice(m), mkPrice(m)); }
   function econInputs(m, kind, price, P, tier, rent) {
-    var r = m.read || {}, M = MARKET.data || {};
-    if (kind === "flip") return { price: price, arv: r.flip.arv, rehab: Math.round(m.sqft * ((M.rehabRates || {})[tier || r.flip.tier] || 0)), minProfit: P.minProfit };
-    return { price: price, down: P.down, rate: P.rate, years: P.years, rent: rent != null ? rent : r.rental.rent, rehab: r.rental.rehab, units: r.rental.units || 1, minCash: P.minCash };
+    var r = m.read || {}, M = MARKET.data || {}, taxBase = m.assessed || mkPrice(m);
+    if (kind === "flip") return { price: price, taxBase: taxBase, arv: r.flip.arv, rehab: Math.round(m.sqft * ((M.rehabRates || {})[tier || r.flip.tier] || 0)), minProfit: P.minProfit };
+    return { price: price, taxBase: taxBase, down: P.down, rate: P.rate, years: P.years, rent: rent != null ? rent : r.rental.rent, rehab: r.rental.rehab, units: r.rental.units || 1, minCash: P.minCash };
   }
   // Headline for a card: the best fit at the opening offer, judged against the targets.
   function econGlance(m) {
@@ -2375,9 +2379,9 @@
     var num = function (name, val, label, step) { return "<label>" + label + '<input name="' + name + '" type="number" inputmode="decimal" step="' + (step || "any") + '" value="' + val + '"></label>'; };
     var tiers = Object.keys(M.rehabRates || {}), tier = r.flip ? r.flip.tier : r.cond === "rough" ? "Heavy" : r.cond === "updated" ? "Light" : "Medium";
     dl.innerHTML = '<form method="dialog" class="econ" data-econ-id="' + esc(m.id) + '">' +
-      '<div class="econ-head"><div><h2>' + esc(m.address.split(",")[0]) + ' <span class="mk-zip">' + esc(m.zip) + '</span></h2><p class="sub">Asking ' + money(m.price) + (r.open ? " · open " + money(r.open) + " · walk away " + money(r.walk) : "") + '</p></div><button type="button" class="linkbtn" data-close-dlg>Done</button></div>' +
+      '<div class="econ-head"><div><h2>' + esc(m.address.split(",")[0]) + ' <span class="mk-zip">' + esc(m.zip) + '</span></h2><p class="sub">' + (m.source === "Sheriff sale" ? "Opening bid " : "Asking ") + money(m.price) + (r.open ? " · open " + money(r.open) + " · walk away " + money(r.walk) : "") + '</p></div><button type="button" class="linkbtn" data-close-dlg>Done</button></div>' +
       '<div class="seg" role="group" aria-label="Flip or rental">' + ["flip", "rental"].map(function (k) { return '<button type="button" data-econ-tab="' + k + '" aria-pressed="' + (k === kind) + '"' + (k === "flip" || r[k] ? "" : " disabled") + ">" + (k === "flip" ? "Flip" : "Rental") + "</button>"; }).join("") + "</div>" +
-      num("price", startPrice(m), "Purchase price", 500) + '<p class="m econ-cap" hidden>Capped at asking: never pay more than they ask.</p>' +
+      num("price", startPrice(m), "Purchase price", 500) + '<p class="m econ-cap" hidden>Capped at ' + (m.likelyBid ? "the likely winning bid." : "asking: never pay more than they ask.") + '</p>' +
       '<div class="econ-pane" data-pane="flip"' + (kind === "flip" ? "" : " hidden") + '><div class="seg" role="group" aria-label="Rehab level">' +
         tiers.map(function (t) { return '<button type="button" data-econ-tier="' + t + '" aria-pressed="' + (t === tier) + '">' + t + "</button>"; }).join("") + "</div>" +
         '<div class="econ-grid">' + num("arv", r.flip ? r.flip.arv : "", "ARV", 1000) + num("rehabF", r.flip ? r.flip.rehab : m.sqft ? Math.round(m.sqft * (M.rehabRates[tier] || 0)) : "", "Rehab $", 500) + '</div><div class="econ-out" data-out="flip"></div></div>' +
@@ -2385,15 +2389,15 @@
         num("downPct", +(P.down * 100).toFixed(2), "Down %") + num("downAmt", "", "Down $", 500) + num("rate", +(P.rate * 100).toFixed(3), "Rate %", 0.125) + num("years", P.years, "Term (years)", 1) +
         num("rent", r.rental.rent, "Rent /mo" + ((r.rental.units || 1) > 1 ? " (all units)" : ""), 25) + num("rehabR", r.rental.rehab, "Rehab to rent-ready $", 500) + '</div><div class="econ-out" data-out="rental"></div></div>' : "") +
       '<details class="paste"><summary class="linkbtn">Targets</summary><div class="econ-grid">' + num("minProfit", P.minProfit, "Flip profit at least", 1000) + num("minCash", P.minCash, "Cash flow per door at least", 25) + "</div></details>" +
-      '<p class="m">Rate, down payment, term and targets are remembered on this phone. Tax ' + pctd(M.rental.TAX_RATE, 0) + " of price a year, insurance " + money(M.rental.INSURANCE) + "/mo, " + pctd(M.rental.RESERVES, 1) + " of rent held for vacancy and repairs" + (M.rental.RESERVES_FROM ? " (your " + M.rental.RESERVES_FROM.from + " average)" : "") + ", " + pctd(M.flip.BUY_CLOSING, 0) + " to buy, " + pctd(M.flip.SELL, 0) + " to sell, " + M.flip.HOLD_MONTHS + " months held.</p></form>";
+      '<p class="m">Rate, down payment, term and targets are remembered on this phone. Tax ' + pctd(M.rental.TAX_RATE, 2) + " of assessed value a year (" + taxNote(m.assessed) + "), insurance " + money(M.rental.INSURANCE) + "/mo, " + pctd(M.rental.RESERVES, 1) + " of rent held for vacancy and repairs" + (M.rental.RESERVES_FROM ? " (your " + M.rental.RESERVES_FROM.from + " average)" : "") + ", " + pctd(M.flip.BUY_CLOSING, 0) + " to buy, " + pctd(M.flip.SELL, 0) + " to sell, " + M.flip.HOLD_MONTHS + " months held.</p></form>";
     econDraw(dl, m, "price");
     dl.showModal();
   }
   function econDraw(dl, m, changed) {
     var f = dl.querySelector("form"), M = MARKET.data, r = m.read || {}, v = function (n) { var e = f.elements[n]; return e && e.value !== "" ? parseFloat(e.value) : NaN; };
-    var price = v("price"), capped = price > m.price;
+    var price = v("price"), capped = price > mkPrice(m);
     if (!(price > 0)) price = startPrice(m);
-    price = Math.min(price, m.price);
+    price = Math.min(price, mkPrice(m));
     f.querySelector(".econ-cap").hidden = !capped;
     var P = econPrefs();
     ["minProfit", "minCash"].forEach(function (k) { if (isFinite(v(k))) P[k] = v(k); });
@@ -2410,7 +2414,7 @@
     var arv = v("arv"), out = f.querySelector('[data-out="flip"]');
     if (!(arv > 0)) out.innerHTML = '<p class="m">' + (r.flip ? "" : "No comps to price this one yet. ") + "Enter an ARV to see the flip.</p>";
     else {
-      var x = { price: price, arv: arv, rehab: isFinite(v("rehabF")) ? v("rehabF") : 0, minProfit: P.minProfit }, o = flipCalc(x, M.rental, M.flip);
+      var x = { price: price, taxBase: m.assessed || mkPrice(m), arv: arv, rehab: isFinite(v("rehabF")) ? v("rehabF") : 0, minProfit: P.minProfit }, o = flipCalc(x, M.rental, M.flip);
       var arvNote = !r.flip ? "your number" : arv !== r.flip.arv ? "yours; comps say " + money(r.flip.arv) : r.flip.compN + " comp" + (r.flip.compN === 1 ? "" : "s") + (r.flip.solid ? "" : ", rough") + (r.flip.multi ? ", single-family sales" : "");
       out.innerHTML = line("Purchase price", money(price)) + line("Closing to buy", money(Math.round(o.closing))) + line("Rehab (" + tierName.toLowerCase() + (m.sqft ? ", " + m.sqft.toLocaleString("en-US") + " sq ft" : "") + ")", money(Math.round(x.rehab))) +
         line("Holding (" + M.flip.HOLD_MONTHS + " mo tax, insurance, utilities)", money(Math.round(o.hold))) + line("Selling costs", money(Math.round(o.sell))) + line("ARV (" + arvNote + ")", money(arv)) +
@@ -2498,23 +2502,23 @@
     var head = !o ? "No read" : n.fit === "flip" ? "Flip " + short(o.profit) : short(o.cashFlow) + "/mo";
     return '<div class="mk-row">' + mkStar(m) + '<button type="button" class="mk-row-main" data-mk-open="' + esc(m.id) + '"><b>' + esc(m.address.split(",")[0]) + ' <span class="mk-zip">' + esc(m.zip) + "</span></b>" +
       '<span class="m">' + short(m.price) + " · " + (o ? '<i class="dot ' + ECON_PILL[o.status] + '"></i>' : "") + esc(head) + (m.dom ? " · " + m.dom + "d" : "") + "</span></button>" +
-      '<span class="pill ' + ({ Offer: "pos", Watch: "mid", Pass: "plain" }[r.verdict] || "plain") + '">' + esc(r.verdict || "Watch") + "</span></div>";
+      '<span class="pill ' + ({ Offer: "pos", Watch: "mid", Pass: "plain", "Sheriff sale": "prog" }[r.verdict] || "plain") + '">' + esc(r.verdict || "Watch") + "</span></div>";
   }
   function mkList(all, box) {
     var chip = function (group, v, label) { var on = group === "fit" ? MKV.fit === v : MKV[group].indexOf(v) >= 0; return '<button type="button" class="fchip" data-mkv-chip="' + group + '" data-v="' + esc(v) + '" aria-pressed="' + on + '">' + esc(label || v) + "</button>"; };
     var nf = mkFilterCount(), rows = mkSort(all.filter(mkPass));
     var picks = rows.filter(function (m) { return m.star; }), rest = rows.filter(function (m) { return !m.star; });
     var show = MARKET.all ? rest : rest.slice(0, 10), draw = MKV.compact ? mkCompact : marketRow;
-    var count = { Offer: 0, Watch: 0, Pass: 0 }; rows.forEach(function (m) { count[(m.read || {}).verdict || "Watch"]++; });
+    var count = { Offer: 0, Watch: 0, Pass: 0, "Sheriff sale": 0 }; rows.forEach(function (m) { count[(m.read || {}).verdict || "Watch"]++; });
     var h = '<div class="mk-tools"><label class="mk-sort"><select data-mkv="sort" aria-label="Sort homes">' + MK_SORTS.map(function (o) { return '<option value="' + o[0] + '"' + (MKV.sort === o[0] ? " selected" : "") + ">↕ " + o[1] + "</option>"; }).join("") + "</select></label>" +
       '<div class="seg" role="group" aria-label="View"><button type="button" data-mkv-view="cards" aria-pressed="' + !MKV.compact + '">Cards</button><button type="button" data-mkv-view="list" aria-pressed="' + MKV.compact + '">List</button></div></div>' +
       '<details class="mk-filter"' + (MK_FOPEN ? " open" : "") + '><summary><span class="act">Filters' + (nf ? " · " + nf : "") + "</span></summary>" +
-      '<div class="mk-fgroup"><span class="l">Verdict</span>' + ["Offer", "Watch", "Pass"].map(function (v) { return chip("verdict", v); }).join("") + "</div>" +
+      '<div class="mk-fgroup"><span class="l">Verdict</span>' + ["Offer", "Watch", "Pass", "Sheriff sale"].map(function (v) { return chip("verdict", v); }).join("") + "</div>" +
       '<div class="mk-fgroup"><span class="l">Works at the open</span>' + chip("works", "Works") + chip("works", "Close") + chip("works", "Doesn't work") + "</div>" +
       '<div class="mk-fgroup"><span class="l">Fit</span>' + chip("fit", "flip", "Flip") + chip("fit", "rental", "Rental") + "</div>" +
       '<div class="mk-fgroup"><span class="l">Price</span><input data-mkv="pmin" type="number" inputmode="numeric" step="5000" placeholder="Min" value="' + esc(MKV.pmin) + '" aria-label="Lowest price"><span class="m">to</span><input data-mkv="pmax" type="number" inputmode="numeric" step="5000" placeholder="Max" value="' + esc(MKV.pmax) + '" aria-label="Highest price"></div>' +
       '<div class="mk-fgroup"><span class="l">Zip</span>' + (box.ZIPS || []).map(function (z) { return chip("zips", z, z + ((COMPS.areaNames || {})[z] ? " " + COMPS.areaNames[z] : "")); }).join("") + "</div></details>";
-    h += '<p class="mk-sum">' + (nf ? "<b>" + rows.length + " of " + all.length + "</b> · " : "") + count.Offer + " offer · " + count.Watch + " watch · " + count.Pass + " pass" + (nf ? ' <button type="button" class="linkbtn" data-mkv-clear>Clear filters</button>' : "") + "</p>";
+    h += '<p class="mk-sum">' + (nf ? "<b>" + rows.length + " of " + all.length + "</b> · " : "") + count.Offer + " offer · " + count.Watch + " watch · " + count.Pass + " pass" + (count["Sheriff sale"] ? " · " + count["Sheriff sale"] + " sheriff sale" : "") + (nf ? ' <button type="button" class="linkbtn" data-mkv-clear>Clear filters</button>' : "") + "</p>";
     if (!rows.length) return h + '<p class="empty">Nothing matches these filters.</p>';
     if (picks.length) h += '<h3 class="mk-group">★ My picks <span class="m">' + picks.length + "</span></h3>" + '<div class="mk-list' + (MKV.compact ? " compact" : "") + '">' + picks.map(draw).join("") + "</div>" + (rest.length ? '<h3 class="mk-group">' + (MKV.sort === "best" ? "Top deals" : "Everything else") + "</h3>" : "");
     h += '<div class="mk-list' + (MKV.compact ? " compact" : "") + '">' + show.map(draw).join("") + "</div>";
@@ -2530,8 +2534,9 @@
     var cf = function (q) { return q ? money(Math.round(q.cashFlow)) + "/mo" : "—"; };
     dl.innerHTML = '<div class="econ"><div class="econ-head"><div><h2>Compare</h2><p class="sub">Numbers at each opening offer.</p></div><button type="button" class="linkbtn" data-close-dlg>Done</button></div>' +
       '<div class="tbl-wrap"><table class="cmp"><thead><tr><th></th>' + homes.map(function (m) { return "<th>" + esc(m.address.split(",")[0]) + '<br><span class="m">' + esc(m.zip) + "</span></th>"; }).join("") + "</tr></thead><tbody>" +
-      row("Verdict", function (m, n, r) { return '<span class="pill ' + ({ Offer: "pos", Watch: "mid", Pass: "plain" }[r.verdict] || "plain") + '">' + esc(r.verdict || "Watch") + "</span>"; }) +
+      row("Verdict", function (m, n, r) { return '<span class="pill ' + ({ Offer: "pos", Watch: "mid", Pass: "plain", "Sheriff sale": "prog" }[r.verdict] || "plain") + '">' + esc(r.verdict || "Watch") + "</span>"; }) +
       row("Asking", function (m) { return money(m.price); }) +
+      row("Assessed", function (m) { return m.assessed ? money(m.assessed) : "not checked"; }) +
       row("Open", function (m, n, r) { return r.open ? money(r.open) : "—"; }) +
       row("Walk away", function (m, n, r) { return r.walk ? money(r.walk) : "—"; }) +
       row("ARV", function (m, n, r) { return r.flip ? money(r.flip.arv) : "—"; }) +
@@ -2595,7 +2600,7 @@
     var zr = M.zipRents || {}, zk = Object.keys(zr).sort();
     if (zk.length) h += '<p class="m" style="margin:4px 0 0">Zip rents (RentCast median, all homes): ' + esc(zk.map(function (z) { return z + " $" + zr[z].all.toLocaleString("en-US"); }).join(", ")) + ".</p>";
     var RL = M.rental;
-    if (RL) h += '<p class="m" style="margin:4px 0 0">Rental read: ' + Math.round(RL.DOWN * 100) + "% down at " + (RL.RATE * 100).toFixed(2).replace(/\.?0+$/, "") + "%, tax " + Math.round(RL.TAX_RATE * 100) + "% of price a year, insurance " + money(RL.INSURANCE) + "/mo" + (RL.INSURANCE_FROM ? " (your " + RL.INSURANCE_FROM + " average per home)" : "") + ", " + (RL.RESERVES * 100).toFixed(1).replace(/\.0$/, "") + "% of rent held for vacancy and repairs" + (RL.RESERVES_FROM ? " (your " + RL.RESERVES_FROM.from + " average from the P&Ls)" : "") + (RL.CAPEX ? " plus " + Math.round(RL.CAPEX * 100) + "% for replacements" : "") + "; needs " + money(RL.MIN_CASH_FLOW) + "/mo cash flow per door. Walk-away never goes above asking. Rents from " + (M.ownRents || 0) + " of your homes." +
+    if (RL) h += '<p class="m" style="margin:4px 0 0">Rental read: ' + Math.round(RL.DOWN * 100) + "% down at " + (RL.RATE * 100).toFixed(2).replace(/\.?0+$/, "") + "%, tax " + pctd(RL.TAX_RATE, 2) + " of assessed value a year (asking price until you add one), insurance " + money(RL.INSURANCE) + "/mo" + (RL.INSURANCE_FROM ? " (your " + RL.INSURANCE_FROM + " average per home)" : "") + ", " + (RL.RESERVES * 100).toFixed(1).replace(/\.0$/, "") + "% of rent held for vacancy and repairs" + (RL.RESERVES_FROM ? " (your " + RL.RESERVES_FROM.from + " average from the P&Ls)" : "") + (RL.CAPEX ? " plus " + Math.round(RL.CAPEX * 100) + "% for replacements" : "") + "; needs " + money(RL.MIN_CASH_FLOW) + "/mo cash flow per door. Walk-away never goes above asking. Rents from " + (M.ownRents || 0) + " of your homes." +
       (M.flaggedComps ? " " + M.flaggedComps + " comps that look wrong are left out (see Comps)." : "") + "</p>";
     return h + "</section>";
   }
@@ -2610,8 +2615,11 @@
     var bad = function (err) { setBusy(t, false); toast(errText(err)); };
     setBusy(t, true);
     if (t.hasAttribute("data-market-save")) {
-      var box = t.closest(".mk-edit"), notes = box.querySelector("textarea").value, stage = box.querySelector("select").value;
-      FundAPI.run.withSuccessHandler(function () { m.notes = notes; m.stage = stage; toast("Saved."); drawMarket(); }).withFailureHandler(bad).marketSave(id, notes, stage);
+      var box = t.closest(".mk-edit"), notes = box.querySelector("textarea").value, stage = box.querySelector("select").value, assessed = numIn(box.querySelector("[data-mk-assessed]").value);
+      FundAPI.run.withSuccessHandler(function () {
+        m.notes = notes; m.stage = stage; toast("Saved.");
+        if ((m.assessed || "") === assessed) drawMarket(); else loadMarket(false); // a new assessed value changes the verdict
+      }).withFailureHandler(bad).marketSave(id, notes, stage, assessed);
       return;
     }
     if (t.hasAttribute("data-market-deal")) FundAPI.run.withSuccessHandler(function (dealId) { m.dealId = dealId; toast("Sent to the Wholesale pipeline so David can bid."); load(); }).withFailureHandler(bad).marketToDeal(id);
@@ -2785,7 +2793,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-18a"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-22a"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
@@ -3264,7 +3272,8 @@
     var roll = t.income + (t.vacancy || 0), income = roll ? roll * (1 - st.vacancy / 100) : t.income;
     // Tax and insurance come out of opex so they can grow at their own rates; shared costs (General Business, less the
     // insurance already spread over the homes) go back in.
-    var tax = FIN.R.homes.reduce(function (a, x) { return a + (x.tax || 0); }, 0), ins = FIN.R.homes.reduce(function (a, x) { return a + (x.insurance || 0); }, 0);
+    // The plan starts next year, so next year's tax counts where the county's new value is on file.
+    var tax = FIN.R.homes.reduce(function (a, x) { return a + (x.nextTax && x.nextTaxYear === y0 ? x.nextTax : x.tax || 0); }, 0), ins = FIN.R.homes.reduce(function (a, x) { return a + (x.insurance || 0); }, 0);
     return { year: y0, income: income, vacancy: st.vacancy / 100, opex: t.income - t.noi - tax - ins + (FIN.overhead || 0) + income * st.repairs / 100,
       tax: tax, ins: ins, taxGrowth: st.value / 100, insGrowth: st.insGrowth / 100, cashRate: st.cashRate / 100, resetRate: st.resetRate / 100, cash: Math.max(0, FIN.res.free || 0), loans: loans, value: t.value,
       rentGrowth: st.rent / 100, costGrowth: st.cost / 100, appreciation: st.value / 100,

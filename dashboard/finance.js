@@ -113,7 +113,7 @@
       var rate = num(h.rate), rateEst = false;
       if (rate == null && h.balance > 0 && payment && left) { rate = impliedRate(h.balance, payment, left); rateEst = rate != null; }
       var x = {
-        name: h.name, units: h.units, lender: h.lender, notes: h.notes, inPnl: has, marketRent: num(h.marketRent),
+        name: h.name, units: h.units, lender: h.lender, notes: h.notes, inPnl: has, marketRent: num(h.marketRent), nextTax: num(h.nextTax), nextTaxYear: num(h.nextTaxYear),
         income: has ? inc * k : null, other: has ? other * k : null, insurance: ins * k, tax: has ? tax : null,
         noi: noi, debtService: ds, cashFlow: noi != null && ds != null ? noi - ds : null,
         value: num(h.value), balance: num(h.balance), cashIn: num(h.cashIn), cost: num(h.cost),
