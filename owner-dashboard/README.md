@@ -207,8 +207,9 @@ Deals → **On market** reads every saved listing two ways and gives a verdict (
 
 - **Seller motivation:** days listed, price cuts, a deal that fell through, asking near or under what the seller paid, and listing words like as-is, investor, handyman or land contract. Read from the *History* and *Remarks* columns of *Owner Market*.
 - **Flip read:** ARV from your sold comps for that zip, rehab by what the listing says (updated = light, unknown = medium, rough = heavy, from `REHAB_PER_SQFT`), 10% hold and close, $30k profit. Houses only.
-- **Rental read:** rent from your own homes (*Owner Tenants*, roommate rows added up) with the same zip and bedrooms, then the same bedrooms anywhere. Cash flow uses `CONFIG.RENTAL`: 25% down at 7%, tax 2% of price a year, $100/mo insurance, 15% of rent held back, and a $200/mo floor for the walk-away price. Multi-unit listings are read as two equal units.
+- **Rental read:** rent from your own homes (*Owner Tenants*, roommate rows added up) with the same zip and bedrooms, then the same bedrooms anywhere. Cash flow uses `CONFIG.RENTAL`: 25% down at 7%, tax 2.25% of the county's assessed value a year (the *Assessed* column; asking price until it's filled in), $100/mo insurance, 15% of rent held back, and a $200/mo floor for the walk-away price. Multi-unit listings are read as two equal units.
 - **Offer:** walk-away is the higher of the two maxes; the opening offer is 5–12% under it (more off when the seller is more motivated).
+- **Sheriff sales:** the price is the opening bid, so they're judged on the *Likely bid* column and labeled Sheriff sale, never Offer.
 - **Comps that look wrong** ($1M+ for a small house, or $/sq ft far off the zip's median) are left out of every ARV and listed under Comps.
 
 The list fills from Redfin every Monday (a scheduled task in Sam's Chrome) and from **Scan now** (RentCast, when it answers). The buy box is `MARKET` in `CONFIG`.

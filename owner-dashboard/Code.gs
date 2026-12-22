@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-18a';
+const CODE_VERSION = '2026-12-22a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -95,7 +95,8 @@ const CONFIG = {
   // ----- Rental read on a listed home (rough: to sort listings, not to underwrite a loan) -----
   RENTAL: {
     DOWN: 0.25, RATE: 0.07, YEARS: 20, // loan on the purchase price (all our loans are 20-year)
-    TAX_RATE: 0.02,      // property tax per year as a share of price (Indiana caps rentals at 2% of assessed value)
+    TAX_RATE: 0.0225,    // property tax per year as a share of ASSESSED value: Indiana's 2% rental cap plus the school levy on top (checked on 2026 Fort Wayne bills)
+    // shortcut: one rate everywhere; homes outside the city pay less, so they read a little worse than they are
     INSURANCE: 100,      // per month, per building; fallback only: the read uses your own last full year from the P&Ls
     CAPEX: 0.05,         // share of rent set aside for replacements (roof, furnace, water heater): our P&Ls don't track those, so this is on top
     RESERVES: 0.30,      // fallback only: the read uses your own repairs + vacancy share of rent from the P&Ls (pnlHistory_)
@@ -373,7 +374,7 @@ function verifyGoogleToken_(token) {
 // One RentCast lookup per scan (it counts toward the same monthly limit as comp pulls). Results live in the
 // "Owner Market" tab; a home that drops out of a later scan is marked Gone (sold, pending or pulled).
 const MARKET_TAB = 'Owner Market';
-const MARKET_HEAD = ['Listing ID', 'Address', 'Zip', 'Type', 'Price', 'First price', 'Sq ft', 'Beds', 'Baths', 'Year built', 'Days on market', 'Listed', 'Agent', 'Agent phone', 'Office', 'MLS #', 'First seen', 'Last seen', 'Status', 'Deal ID', 'Source', 'Last sold', 'Last sold price', 'Notes', 'Stage', 'History', 'Remarks', 'URL', 'Star'];
+const MARKET_HEAD = ['Listing ID', 'Address', 'Zip', 'Type', 'Price', 'First price', 'Sq ft', 'Beds', 'Baths', 'Year built', 'Days on market', 'Listed', 'Agent', 'Agent phone', 'Office', 'MLS #', 'First seen', 'Last seen', 'Status', 'Deal ID', 'Source', 'Last sold', 'Last sold price', 'Notes', 'Stage', 'History', 'Remarks', 'URL', 'Star', 'Assessed', 'Likely bid'];
 const MARKET_STAGES = ['New', 'Watching', 'Toured', 'Offer made'];
 // Street number, street and zip, lowercased: how the same home is matched across scans and sources.
 const marketKey_ = (addr, zip) => String(addr || '').split(',')[0].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ' + String(zip || '');
@@ -426,7 +427,7 @@ function marketMerge_(old, fresh, today) {
     r[I['First seen']] = was ? was[I['First seen']] || today : today; r[I['Last seen']] = today;
     r[I.Status] = was && was[I.Status] === 'Passed' ? 'Passed' : 'Active'; r[I['Deal ID']] = was ? was[I['Deal ID']] : '';
     r[I.Source] = 'RentCast';
-    ['Last sold', 'Last sold price', 'Notes', 'Stage', 'History', 'Remarks', 'URL', 'Star'].forEach((h) => { r[I[h]] = was ? was[I[h]] : ''; });
+    ['Last sold', 'Last sold price', 'Notes', 'Stage', 'History', 'Remarks', 'URL', 'Star', 'Assessed', 'Likely bid'].forEach((h) => { r[I[h]] = was ? was[I[h]] : ''; });
     return r;
   });
   old.forEach((r) => {
@@ -565,6 +566,8 @@ function zipRents_() { try { return JSON.parse(prop_('ZIP_RENTS') || '{}'); } ca
 /** Everything we decide on for one listed home: motivation, a flip read, a rental read, offer, walk-away and a verdict. Pure. */
 function marketRead_(m, ctx) {
   const R = ctx.rental, H = marketHistory_(m.history);
+  // A sheriff sale's price is the opening bid, so it's judged on the likely winning bid. Tax follows assessed value, not what we pay.
+  const sheriff = m.source === 'Sheriff sale', price = m.likelyBid || m.price, taxMo = (m.assessed || price) * R.TAX_RATE / 12;
   const text = (m.remarks || '') + ' ' + (m.notes || '');
   const cond = ROUGH_RE_.test(text) ? 'rough' : UPDATED_RE_.test(text) ? 'updated' : 'unknown';
   const multi = m.type !== 'Single Family' || /duplex|two separate homes|multi-?family|separate utilities|both units|\b[23] units\b/i.test(m.remarks || '');
@@ -596,7 +599,7 @@ function marketRead_(m, ctx) {
       const rehab = Math.round(m.sqft * CONFIG.REHAB_PER_SQFT[tier]);
       // Price where profit = MIN_PROFIT after buy closing, holding (tax, insurance, utilities) and selling; same math as the deal screen.
       const F = CONFIG.FLIP, hm = F.HOLD_MONTHS;
-      const max = (c.arv * (1 - F.SELL) - rehab - hm * (R.INSURANCE + F.UTILITIES) - F.MIN_PROFIT) / (1 + F.BUY_CLOSING + hm * R.TAX_RATE / 12);
+      const max = (c.arv * (1 - F.SELL) - rehab - hm * (R.INSURANCE + F.UTILITIES + taxMo) - F.MIN_PROFIT) / (1 + F.BUY_CLOSING);
       flip = { arv: c.arv, compN: c.n, basis: c.basis, rehab: rehab, tier: tier, max: Math.round(max), multi: multi };
     }
   }
@@ -606,13 +609,13 @@ function marketRead_(m, ctx) {
   const est = marketRent_(ctx.own, m.zip, m.beds, multi, ctx.zipRents);
   if (est && est.rent) {
     const r = R.RATE / 12, n = R.YEARS * 12, pay = r / (1 - Math.pow(1 + r, -n));
-    const perDollar = R.TAX_RATE / 12 + (1 - R.DOWN) * pay;
-    const net = est.rent * (1 - R.RESERVES - (R.CAPEX || 0)) - R.INSURANCE;
+    const perDollar = (1 - R.DOWN) * pay;
+    const net = est.rent * (1 - R.RESERVES - (R.CAPEX || 0)) - R.INSURANCE - taxMo;
     const rehab = m.sqft ? Math.round(m.sqft * R.REHAB_PER_SQFT[cond]) : 0;
     rental = {
       rent: est.rent, basis: est.basis, units: est.units || 1, rehab: rehab,
-      ratio: (m.price + rehab) ? est.rent / (m.price + rehab) : null,
-      cashFlow: Math.round(net - m.price * perDollar),
+      ratio: (price + rehab) ? est.rent / (price + rehab) : null,
+      cashFlow: Math.round(net - price * perDollar),
       max: Math.round((net - R.MIN_CASH_FLOW * (est.units || 1)) / perDollar - rehab),
     };
   }
@@ -620,17 +623,17 @@ function marketRead_(m, ctx) {
   // Offer and verdict
   // A flip number only drives the verdict when the zip has renovated sales to stand on, and asking isn't suspiciously far
   // under it without the listing saying why (a rough house already carries the heavy rehab).
-  const tooCheap = flip && cond !== 'rough' && m.price < flip.arv * 0.35;
+  const tooCheap = flip && cond !== 'rough' && price < flip.arv * 0.35;
   if (flip) flip.solid = !multi && flip.basis === 'renovated' && !tooCheap;
   const picks = [flip && flip.solid && flip.max > 0 ? ['flip', flip.max] : null, rental && rental.max > 0 ? ['rental', rental.max] : null].filter(Boolean).sort((p, q) => q[1] - p[1]);
   const fit = picks.length ? picks[0][0] : '';
   // What the numbers can carry, and the walk-away: never above asking, since there's no reason to pay more than they ask.
   const supports = picks.length ? Math.round(picks[0][1] / 500) * 500 : null;
-  const walk = supports ? Math.min(supports, m.price) : null;
-  const gap = supports ? (m.price - supports) / m.price : null;
+  const walk = supports ? Math.min(supports, price) : null;
+  const gap = supports ? (price - supports) / price : null;
   let verdict, reason;
   const r500 = (x) => Math.round(x / 500) * 500;
-  const open = walk ? r500(walk * (level === 'High' ? 0.88 : level === 'Medium' ? 0.92 : 0.95)) : null;
+  const open = walk && !sheriff ? r500(walk * (level === 'High' ? 0.88 : level === 'Medium' ? 0.92 : 0.95)) : null;
   if (!flip && !rental) { verdict = 'Watch'; reason = 'No comps or rents to judge this one by yet.'; }
   else if (!supports) { verdict = 'Pass'; reason = flip && !flip.solid && flip.max > 0 ? 'The rental math doesn\'t work, and the flip number rests on thin or zip-wide comps, so check sold flips on that street first.' : 'Neither works: no price clears the flip profit or the rental cash flow.'; }
   else if (gap <= 0.10 || (gap <= 0.20 && level === 'High')) { verdict = 'Offer'; }
@@ -639,6 +642,11 @@ function marketRead_(m, ctx) {
   if (!reason) {
     reason = (tooCheap ? 'Asking is far under the zip-wide ARV, which usually means condition or block problems, so the flip number is left out. ' : flip && !flip.solid ? 'Too few renovated sales in ' + m.zip + ' to lean on the flip number. ' : '') + (gap > 0 ? 'The ' + fit + ' math tops out at $' + supports.toLocaleString('en-US') + ', ' + Math.round(gap * 100) + '% under asking.' : 'The ' + fit + ' math works at asking, so asking is your ceiling.') +
       (level === 'High' ? ' The seller looks ready to deal, so open low.' : level === 'Medium' ? ' Some signs the seller will bend.' : ' Little sign the seller will bend; expect a counter.');
+  }
+  if (sheriff) {
+    verdict = 'Sheriff sale';
+    reason = (m.likelyBid ? 'Judged on a likely winning bid of $' + m.likelyBid.toLocaleString('en-US') + ', not the $' + m.price.toLocaleString('en-US') + ' opening bid. ' : 'Only the opening bid is known, and most homes sell for far more. Add a likely bid. ') +
+      (supports ? 'The ' + fit + ' math tops out at $' + supports.toLocaleString('en-US') + '.' : 'No price works.') + ' Check title and liens first.';
   }
   return {
     cond: cond, firstPrice: firstPrice, cuts: H.cuts, fellThrough: H.fellThrough, lastSold: lastSold, events: H.events,
@@ -804,6 +812,7 @@ function marketData_() {
       history: String(r[I.History] || ''), remarks: String(r[I.Remarks] || ''),
       url: /^https:\/\/www\.(redfin|zillow|realtor)\.com\//.test(String(r[I.URL] || '')) ? String(r[I.URL]) : '',
       star: r[I.Star] === true || String(r[I.Star]).toUpperCase() === 'TRUE',
+      assessed: num_(r[I.Assessed]) || null, likelyBid: num_(r[I['Likely bid']]) || null,
     };
     if (!m.price) return null;
     return Object.assign(m, { read: marketRead_(m, ctx) });
@@ -826,11 +835,12 @@ function marketPass(id) { requireOwner_(); marketSet_(id, 'Status', 'Passed'); r
 /** Your own notes and where you are with a listed home. */
 /** A star pins a home to the top for both owners. Interest only: it never starts a deal. */
 function marketStar(id, on) { requireOwner_(); marketSet_(id, 'Star', on === true); return true; }
-function marketSave(id, notes, stage) {
+function marketSave(id, notes, stage, assessed) {
   requireOwner_();
   if (MARKET_STAGES.indexOf(stage) < 0) throw new Error('Pick a stage from the list.');
   marketSet_(id, 'Notes', plainCell_(String(notes || '').slice(0, 2000)));
   marketSet_(id, 'Stage', stage);
+  if (assessed !== undefined) marketSet_(id, 'Assessed', num_(assessed) || '');
   return true;
 }
 /** Starts a deal from a listed home, so it gets comps, the appraiser check and a GC bid link like any lead. */
@@ -840,7 +850,7 @@ function marketToDeal(id) {
   if (!m) throw new Error('That home is no longer on the list. Refresh and try again.');
   if (m.dealId) return m.dealId;
   const dealId = addDeal({
-    address: m.address, asking: m.price, arv: (m.read.flip && m.read.flip.arv) || '', sqft: m.sqft || '', yearBuilt: m.year || '', from: 'On market' + (m.agent ? ': ' + m.agent : ''),
+    address: m.address, asking: m.price, assessed: m.assessed || '', arv: (m.read.flip && m.read.flip.arv) || '', sqft: m.sqft || '', yearBuilt: m.year || '', from: 'On market' + (m.agent ? ': ' + m.agent : ''),
     bedsBaths: m.beds != null && m.baths != null ? m.beds + '/' + m.baths : '',
     notes: 'Listed ' + m.dom + ' days' + (m.firstPrice > m.price ? ', down from $' + m.firstPrice.toLocaleString('en-US') : '') + (m.mls ? '. MLS ' + m.mls : '') + (m.agentPhone ? '. Agent ' + m.agent + ' ' + m.agentPhone : '') + '.',
   });
@@ -1901,6 +1911,8 @@ const DEAL_FIELDS = [
   ['apprEst', 'Likely appraisal', 'n'], ['apprSafe', 'Appraisal-safe ARV', 'n'], ['apprOdds', 'Appraisal odds %', 'n'],
   // Our planned offer, and the desk review: a one-minute "worth a walk?" page the GC answers before a full bid.
   ['offer', 'Our offer', 'n'], ['deskPhotos', 'Desk photos'], ['deskAsk', 'Desk question'], ['deskReview', 'Desk review'], ['deskAt', 'Desk review at'],
+  // County assessed value: property tax as a rental is TAX_RATE of this.
+  ['assessed', 'Assessed', 'n'],
 ]);
 const OWNER_EDITABLE = DEAL_FIELDS.map((f) => f[0]).filter((k) => ['id', 'key', 'added', 'by', 'lead', 'bidUpdated', 'deskReview', 'deskAt'].indexOf(k) < 0);
 
@@ -3962,7 +3974,7 @@ function testText(text) {
 // at what rate, and how much of our own cash went in. The dashboard turns these into cap rate, cash-on-cash, DSCR,
 // equity, LTV and the pay-down order. Blank cells are fine: the dashboard says which numbers they hold back.
 const HOLD_TAB = 'Owner Properties';
-const HOLD_HEAD = ['Property', 'Units', 'Acquired', 'Cost', 'Cash in', 'Value', 'Value as of', 'Lender', 'Balance', 'Balance as of', 'Rate', 'Payment', 'Maturity', 'Notes', 'Comps pulled', 'Use value', 'Market rent'];
+const HOLD_HEAD = ['Property', 'Units', 'Acquired', 'Cost', 'Cash in', 'Value', 'Value as of', 'Lender', 'Balance', 'Balance as of', 'Rate', 'Payment', 'Maturity', 'Notes', 'Comps pulled', 'Use value', 'Market rent', 'Next tax', 'Next tax year'];
 
 function holdingsSheet_(ss) {
   let sh = ss.getSheetByName(HOLD_TAB);
@@ -3987,7 +3999,8 @@ function readHoldings_(ss) {
     const v = sh.getRange(1, 1, sh.getLastRow(), Math.max(HOLD_HEAD.length, sh.getLastColumn())).getValues();
     const head = v[0].map((h) => String(h).trim().toLowerCase());
     const get = (r, name) => { const c = head.indexOf(name.toLowerCase()); return c < 0 ? '' : r[c]; };
-    const n = (x) => (x === '' || x == null ? null : num_(x));
+    // A cell formatted as a date comes back as a Date ("1375" reads as Oct 6, 1903); turn it back into its number.
+    const n = (x) => (x === '' || x == null ? null : x instanceof Date ? Math.round((x - new Date(1899, 11, 30)) / 864e5) : num_(x));
     const rate = rate_;
     return {
       url: url,
@@ -4006,6 +4019,8 @@ function readHoldings_(ss) {
         useValue: String(get(r, 'Use value') || '').trim().toLowerCase(),
         // What the whole home (every unit) would rent for a month today; the plan's rents-to-market list.
         marketRent: n(get(r, 'Market rent')),
+        // Next year's property tax, from the county's new assessed value, and the year it's for. The 2040 plan starts from it.
+        nextTax: n(get(r, 'Next tax')), nextTaxYear: n(get(r, 'Next tax year')),
       })).filter((x) => x.name),
     };
   } catch (e) {
