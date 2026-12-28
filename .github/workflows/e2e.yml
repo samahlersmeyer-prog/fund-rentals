@@ -17,6 +17,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
+      - name: Money math and tool tests
+        run: npm test
       - run: npx playwright install --with-deps chromium
       - name: Pages load on iPhone + iPad
         run: npm run test:e2e
