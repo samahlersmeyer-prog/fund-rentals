@@ -59,11 +59,14 @@
   .msg.ok { background: var(--pos-soft); color: var(--pos); } .msg.bad { background: var(--neg-soft); color: var(--neg); }
   .msg.preview { background: var(--amber-soft); color: var(--amber); margin: 16px 0 0; }
   .m { color: var(--muted); font-size: 13.5px; margin: 12px 0 0; }
-  .add-line { display: flex; align-items: center; gap: 8px; padding: 12px 0 2px; flex-wrap: wrap; }
-  .add-line select { border: 1px dashed #C9CCD7; border-radius: 11px; padding: 10px 12px; font: 600 15px var(--sans); color: var(--muted); background: var(--surface); flex: 1; min-width: 140px; }
-  .add-line input[type=text] { border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px; font: 500 15px var(--sans); color: var(--ink); flex: 1; min-width: 120px; display: none; }
-  .add-line .act { background: var(--brand-soft); color: var(--ink); }
-  .line .rm { flex: none; background: none; border: none; cursor: pointer; color: var(--faint); font-size: 22px; line-height: 1; padding: 0 4px; }
+  .adds { padding: 18px 0 2px; }
+  .adds b { display: block; margin-bottom: 8px; }
+  .adds div { display: flex; flex-wrap: wrap; gap: 8px; }
+  .adds button { min-height: 44px; border: 1.5px solid #C9CCD7; border-radius: 12px; padding: 8px 14px; font: 600 15px var(--sans); color: var(--ink); background: var(--surface); cursor: pointer; }
+  .adds button[data-add=""] { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .line .name { flex: 1; min-width: 0; border: 1px dashed #C9CCD7; border-radius: 11px; padding: 11px 10px; font: 600 16px var(--sans); color: var(--ink); background: var(--surface); }
+  .line .name:focus { outline: none; border: 1px solid var(--ink); }
+  .line .rm { flex: none; background: none; border: none; cursor: pointer; color: var(--faint); font-size: 22px; line-height: 1; min-width: 44px; min-height: 44px; margin: 0 -8px; }
   .line .rm:hover { color: var(--neg); }
 
   /* the running total rides along at the bottom of the screen */
@@ -328,33 +331,31 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       (D.address ? '<a class="act" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(D.address) + '" target="_blank" rel="noopener">Map</a>' : "") + "</div></section>";
 
     h += '<form class="card" id="bid" novalidate>' + budgetHtml(D);
-    h += '<h2 id="yours" style="scroll-margin-top:12px">Your numbers</h2><p class="sub">Ballpark is fine. Leave a line blank if it doesn\'t need work. You can come back to this link and change them any time.</p>';
+    h += '<h2 id="yours" style="scroll-margin-top:12px">Your numbers</h2><p class="sub">Ballpark is fine. Leave a line blank if it doesn\'t need work. To add something that isn\'t listed, go to <b>Add a line</b> below. You can come back to this link and change them any time.</p>';
     h += (D.rehab || []).map(function (r) {
       var v = D[r[0]];
       return '<div class="line"><label for="f-' + r[0] + '">' + esc(r[1]) + '</label><span class="money"><span>$</span><input id="f-' + r[0] + '" data-k="' + r[0] + '" type="text" inputmode="decimal" autocomplete="off" value="' + (v == null ? "" : esc(Number(v).toLocaleString("en-US"))) + '"></span></div>';
     }).join("");
     h += '<div id="custom-lines"></div>';
-    h += '<div class="add-line">' +
-      '<select id="cat-pick" aria-label="Category to add">' +
-      '<option value="">+ Add a line…</option>' +
-      (D.rehabExtra || []).map(function (c) { return '<option value="' + c + '">' + c + '</option>'; }).join('') +
-      '<option value="__other__">Other…</option>' +
-      '</select>' +
-      '<input type="text" id="cat-custom" placeholder="Category name" maxlength="60" aria-label="Custom category name">' +
-      '<button type="button" class="act" id="cat-add" style="padding:8px 14px;font-size:14px;display:none">Add</button>' +
-      '</div>';
+    h += '<div class="adds" id="adds"><b>Add a line</b><div>' +
+      (D.rehabExtra || []).concat(["Subfloor", "Trim", "Deck / porch", "Fence", "Garage"]).map(function (c) { return '<button type="button" data-add="' + esc(c) + '">' + esc(c) + "</button>"; }).join("") +
+      '<button type="button" data-add="">+ Something else</button></div><p class="m">Tap one to add it, then put in a number. Tap the name to change it.</p></div>';
 
     h += '<label class="lbl" for="notes">Notes</label><textarea id="notes" rows="' + Math.max(4, String(D.gcNotes || "").split("\n").length + 1) + '" maxlength="2000" placeholder="Anything we should know: big unknowns, what you\'d want to see in person, timing…">' + esc(D.gcNotes) + "</textarea>";
     h += '<div id="msg">' + (D.bidUpdated ? '<p class="m">Last sent ' + esc(D.bidUpdated) + ".</p>" : "") + "</div>";
     h += '<div class="dock"><div class="dock-in"><div class="total"><span>Total</span><b id="total">$0</b><small id="vs" hidden></small></div><button type="submit" class="act primary" id="send">' + (D.bidUpdated ? "Send updated bid" : "Send bid") + "</button></div></div></form>";
     $("app").innerHTML = h;
 
+    function nameOf(el) { return el.closest(".line").querySelector(".name").value.trim(); }
     function read() {
       var bid = { extraLines: [] }, total = 0, bad = "";
       [].forEach.call(document.querySelectorAll("[data-k], [data-x]"), function (el) {
         var n = numIn(el.value);
-        if (n !== null && isNaN(n)) { bad = bad || el.closest(".line").querySelector("label").textContent; return; }
-        if (el.hasAttribute("data-x")) bid.extraLines.push({ label: el.getAttribute("data-x"), value: n });
+        if (n !== null && isNaN(n)) { bad = bad || (el.hasAttribute("data-x") ? nameOf(el) || "the line you added" : el.closest(".line").querySelector("label").textContent); return; }
+        if (el.hasAttribute("data-x")) {
+          // A number with no name still counts in the total, so it must reach the sheet too.
+          if (nameOf(el) || n) bid.extraLines.push({ label: nameOf(el) || "Other", value: n });
+        }
         else bid[el.getAttribute("data-k")] = n === null ? "" : n;
         total += n || 0;
       });
@@ -366,30 +367,22 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       var id = "x-" + customCount++;
       var row = document.createElement("div");
       row.className = "line";
-      row.innerHTML = '<label for="' + id + '">' + esc(label) + '</label>' +
-        '<span style="display:flex;align-items:center;gap:4px;flex:none"><button type="button" class="rm" aria-label="Remove ' + esc(label) + '">×</button>' +
-        '<span class="money"><span>$</span><input id="' + id + '" data-x="' + esc(label) + '" type="text" inputmode="decimal" autocomplete="off" value="' + (val == null ? "" : esc(Number(val).toLocaleString("en-US"))) + '"></span></span>';
+      row.innerHTML = '<input class="name" type="text" maxlength="60" autocomplete="off" aria-label="What it\'s for" placeholder="What is it?" value="' + esc(label) + '">' +
+        '<button type="button" class="rm" aria-label="Remove this line">×</button>' +
+        '<span class="money"><span>$</span><input id="' + id + '" data-x aria-label="Cost" type="text" inputmode="decimal" autocomplete="off" value="' + (val == null ? "" : esc(Number(val).toLocaleString("en-US"))) + '"></span>';
       row.querySelector(".rm").addEventListener("click", function () { row.remove(); showTotal(); });
       $("custom-lines").appendChild(row);
-      return row.querySelector("input");
+      return row;
     }
     (D.extraLines || []).forEach(function (p) { if (p.label) addCustomLine(p.label, p.value); });
 
-    // Picking a category adds the line right away; "Other…" asks for a name first.
-    $("cat-pick").addEventListener("change", function () {
-      var v = this.value, ci = $("cat-custom"), btn = $("cat-add");
-      if (v === "__other__") { ci.style.display = ""; btn.style.display = ""; ci.focus(); return; }
-      ci.style.display = "none"; btn.style.display = "none";
-      if (v) { addCustomLine(v, null).focus(); this.value = ""; showTotal(); }
+    // One tap adds the line. A named one goes straight to the number; "Something else" asks for its name first.
+    $("adds").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-add]");
+      if (!b) return;
+      var label = b.getAttribute("data-add"), row = addCustomLine(label, null);
+      row.querySelector(label ? "[data-x]" : ".name").focus();
     });
-    $("cat-add").addEventListener("click", function () {
-      var ci = $("cat-custom"), label = ci.value.trim();
-      if (!label) { ci.focus(); return; }
-      addCustomLine(label, null).focus();
-      $("cat-pick").value = ""; ci.value = ""; ci.style.display = "none"; this.style.display = "none";
-      showTotal();
-    });
-    $("cat-custom").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); $("cat-add").click(); } });
 
     // Mini P&L at the top: same math as the owners' dashboard, live with his numbers.
     function showPl(t) {
