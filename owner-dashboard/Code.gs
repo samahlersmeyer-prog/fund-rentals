@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-30a';
+const CODE_VERSION = '2026-12-30b';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -36,6 +36,8 @@ const CONFIG = {
   HELPERS: { 'braunrealestatefw@gmail.com': { name: 'Joe', limit: 300 } },
   // The contractor: signs in to /bids/ only, sees every deal (the same bid pages his links open) and nothing else.
   GC_LOGIN: { 'david@fortwaynepropertygroup.com': 'David' },
+  // Who gets an email when the contractor sends a bid or a quick look. He gets one himself for each house marked Sent to GC.
+  BID_ALERTS: ['sam.ahlersmeyer@gmail.com'],
 
   // The OAuth client ID from Google Cloud (ends in .apps.googleusercontent.com). Must match
   // GOOGLE_CLIENT_ID in portal-config.js. Not a secret: it only says which site the sign-in is for.
@@ -307,11 +309,15 @@ function doPost(e) {
     }
     if (body.action === 'bid.submit') {
       dashCacheClear_();
-      return json({ ok: true, result: submitBid(body.bid, body.k, body.data) });
+      const when = submitBid(body.bid, body.k, body.data);
+      bidAlert_(body.bid, false);
+      return json({ ok: true, result: when });
     }
     if (body.action === 'desk.submit') {
       dashCacheClear_();
-      return json({ ok: true, result: submitDesk(body.bid, body.k, body.data) });
+      const when = submitDesk(body.bid, body.k, body.data);
+      bidAlert_(body.bid, true);
+      return json({ ok: true, result: when });
     }
     if (body.action === 'hub.event') {
       dashCacheClear_();
@@ -1920,10 +1926,12 @@ const DEAL_FIELDS = [
   ['assessed', 'Assessed', 'n'],
   // How the GC built his numbers from his own price list, one per line: "Item | quantity | price each".
   ['bidItems', 'Bid items'],
+  // When he was emailed about this house, so he's told once. Clear it to tell him again.
+  ['gcTold', 'GC told'],
 ]);
 // The GC's price list: Bid line | Item | Unit | Price | Note. His rates are private, so they live in this tab and never in this public repo.
 const GC_PRICES_TAB = 'GC Prices';
-const OWNER_EDITABLE = DEAL_FIELDS.map((f) => f[0]).filter((k) => ['id', 'key', 'added', 'by', 'lead', 'bidUpdated', 'deskReview', 'deskAt', 'bidItems'].indexOf(k) < 0);
+const OWNER_EDITABLE = DEAL_FIELDS.map((f) => f[0]).filter((k) => ['id', 'key', 'added', 'by', 'lead', 'bidUpdated', 'deskReview', 'deskAt', 'bidItems', 'gcTold'].indexOf(k) < 0);
 
 function dealsData_() {
   const base = { bidUrl: CONFIG.SITE_URL + 'bid/', gcPhone: prop_('GC_PHONE'), claude: !!prop_('ANTHROPIC_API_KEY'), intake: !!prop_('INTAKE_KEY'), statuses: DEAL_STATUSES, rehab: REHAB, rehabExtra: REHAB_EXTRA, gcName: prop_('GC_NAME') || 'David', rates: CONFIG.REHAB_PER_SQFT, rentcast: !!prop_('RENTCAST_API_KEY'), rentcastUsed: rentcastUsed_(), rentcastLimit: CONFIG.RENTCAST_MONTHLY_LIMIT, compRadius: CONFIG.COMP_RADIUS_MILES };
@@ -2224,6 +2232,7 @@ function updateDeal(id, changes) {
   } finally {
     lock.releaseLock();
   }
+  if (clean.status === 'Sent to GC') tellGc_();
   return true;
 }
 
@@ -2246,6 +2255,38 @@ function shortcutIntake_(body) {
 // ----- GC bid page (SITE_URL/bid/?bid=ID&k=KEY) and his signed-in list of bids (SITE_URL/bids/) -----
 
 function gcFor_(email) { return Object.prototype.hasOwnProperty.call(CONFIG.GC_LOGIN, email) ? CONFIG.GC_LOGIN[email] : ''; }
+
+/** One email to the contractor for the houses marked Sent to GC that he hasn't been told about. If it fails, the next run tries again. */
+function tellGc_() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+  try {
+    const sh = dealsSheet_(), list = readDeals_(sh).filter((d) => d.key && d.status === 'Sent to GC' && !d.gcTold);
+    if (!list.length) return;
+    const to = Object.keys(CONFIG.GC_LOGIN)[0];
+    const about = (d) => [d.bedsBaths ? d.bedsBaths.replace('/', ' bed / ') + ' bath' : '', d.sqft ? d.sqft.toLocaleString('en-US') + ' sq ft' : '', d.asking ? 'asking $' + d.asking.toLocaleString('en-US') : ''].filter(Boolean).join(', ');
+    MailApp.sendEmail({ to: to, name: 'The Fund',
+      subject: list.length === 1 ? 'New house to bid: ' + String(list[0].address).split(',')[0] : list.length + ' new houses to bid',
+      body: 'Hey ' + CONFIG.GC_LOGIN[to] + ',\n\n' + (list.length === 1 ? 'There\'s a new house on your page:' : 'There are new houses on your page:') + '\n\n' +
+        list.map((d) => d.address + '\n' + about(d)).join('\n\n') + '\n\nPut in your numbers here:\n' + CONFIG.SITE_URL + 'bids/\n\nThanks,\nSam and Jack' });
+    const col = dealCols_(sh).gcTold, when = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+    list.forEach((d) => sh.getRange(findDealRow_(sh, d.id), col).setValue(when));
+  } catch (e) { console.warn('Email to the contractor: ' + e); } finally { lock.releaseLock(); }
+}
+
+/** Tells the owners his bid or quick look is in. A failed email never loses the bid: it's already saved. */
+function bidAlert_(id, desk) {
+  try {
+    const d = readDeals_(dealsSheet_()).filter((x) => x.id === String(id))[0], gc = CONFIG.GC_LOGIN[Object.keys(CONFIG.GC_LOGIN)[0]];
+    const n = (v) => Number(v) || 0, street = String(d.address).split(',')[0];
+    const total = '$' + (REHAB.reduce((t, r) => t + n(d[r[0]]), 0) + d.extraLines.reduce((t, x) => t + n(x.value), 0)).toLocaleString('en-US');
+    const blank = REHAB.filter((r) => !n(d[r[0]])).map((r) => r[1]);
+    MailApp.sendEmail({ to: CONFIG.BID_ALERTS.join(','), name: 'The Fund',
+      subject: desk ? gc + '\'s quick look: ' + street : gc + '\'s bid: ' + street + ', ' + total,
+      body: d.address + '\n\n' + (desk ? d.deskReview : 'Rehab total: ' + total + (blank.length ? '\nLeft blank: ' + blank.join(', ') : '') + (d.gcNotes ? '\n\nHis notes:\n' + d.gcNotes : '')) +
+        '\n\nSee it on the Deals tab:\n' + CONFIG.SITE_URL + 'dashboard/' });
+  } catch (e) { console.warn('Bid alert: ' + e); }
+}
 
 /** Every deal, with its status (Sam's call: David sees them all). Owner notes stay off it. */
 function getGcBids() {
@@ -3066,7 +3107,7 @@ function makeTenant(contactId, unitId) {
 // (Prospect) with Source "Zillow"; each message is added to their log once. Zillow never sends a phone number.
 
 /** Runs every 15 minutes from a trigger that installs itself the first time the dashboard loads. */
-function zillowLeadScan(e) { if (!fromTrigger_(e)) return; scanZillow_(); }
+function zillowLeadScan(e) { if (!fromTrigger_(e)) return; tellGc_(); scanZillow_(); } // tellGc_ here catches deals marked by hand in the sheet
 
 /** The dashboard's "Check Zillow now" button. */
 function scanZillowNow() { requireOwner_(); return scanZillow_(); }
@@ -4174,6 +4215,7 @@ function getHealth() {
     const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/models?limit=1', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, muteHttpExceptions: true });
     return res.getResponseCode() === 200 ? ['ok', 'Key works'] : ['fail', 'Anthropic answered ' + res.getResponseCode()];
   });
+  check('Bid emails', () => ['ok', 'Can send; ' + MailApp.getRemainingDailyQuota() + ' emails left today']);
   check('Secrets in Script Properties', () => {
     const missing = ['INTAKE_KEY', 'HUB_KEY', 'SESSION_SECRET'].filter((k) => !prop_(k));
     return missing.length ? ['warn', 'Missing: ' + missing.join(', ')] : ['ok', 'iPhone Shortcut, hub and sign-in secrets are set'];

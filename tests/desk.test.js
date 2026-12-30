@@ -11,10 +11,12 @@ const sh = {
     setValues: (vs) => vs.forEach((x, i) => x.forEach((v, j) => { rows[r - 1 + i][c - 1 + j] = v; })),
   }),
 };
-const ctx = vm.createContext({ console,
+const mail = []; let mailDown = false;
+const ctx = vm.createContext({ console: Object.assign({}, console, { warn() {} }),
+  MailApp: { sendEmail: (m) => { if (mailDown) throw new Error('down'); mail.push(m); } },
   ContentService: { MimeType: {}, createTextOutput: (s) => ({ setMimeType: () => JSON.parse(s) }) },
   Utilities: { formatDate: () => '2026-12-18 14:00' }, Session: { getScriptTimeZone: () => 'UTC' },
-  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+  LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
 });
 vm.runInContext(fs.readFileSync(__dirname + '/../owner-dashboard/Code.gs', 'utf8') +
@@ -62,3 +64,20 @@ assert.strictEqual(ask(JOE, 'getGcBids').ok, false);
 assert.strictEqual(ask('stranger@example.com', 'getGcBids').notOwner, true);
 assert.strictEqual(ask('constructor', 'getGcBids').ok, false);
 assert.strictEqual(ask('sam.ahlersmeyer@gmail.com', 'getGcBids').result.owner, true);
+
+// Emails: the contractor is told once per house, the owner when he answers, and a broken email never loses a bid.
+mail.length = 0;
+const owner = (args) => T.doPost({ postData: { contents: JSON.stringify({ action: 'updateDeal', session: 'sam.ahlersmeyer@gmail.com', args }) } });
+rows[1][rows[0].indexOf('GC told')] = '';
+mailDown = true;
+assert.strictEqual(owner(['D1', { status: 'Sent to GC' }]).ok, true);
+assert.strictEqual(col('GC told'), '', 'not marked as told when the email failed');
+mailDown = false;
+owner(['D1', { status: 'Sent to GC' }]); owner(['D1', { status: 'Sent to GC' }]);
+assert.strictEqual(mail.length, 1, 'told once'); assert.strictEqual(mail[0].to, DAVID);
+assert.ok(/1 Test St/.test(mail[0].body) && !/secret|owners only/.test(mail[0].body));
+const send = (data) => T.doPost({ postData: { contents: JSON.stringify({ action: 'bid.submit', bid: 'D1', k: 'secret', data }) } });
+assert.strictEqual(send({ kitchen: 9000, gcNotes: 'roof soon' }).ok, true);
+assert.strictEqual(mail[1].to, 'sam.ahlersmeyer@gmail.com'); assert.ok(/\$9,000/.test(mail[1].subject));
+assert.ok(/Left blank: .*Roof & Gutters/.test(mail[1].body) && /roof soon/.test(mail[1].body));
+mailDown = true; assert.strictEqual(send({ kitchen: 9500 }).ok, true); assert.strictEqual(col('Kitchen'), 9500);
