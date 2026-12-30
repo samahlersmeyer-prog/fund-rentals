@@ -34,7 +34,7 @@ const CONFIG = {
   // else, take or pass each new one, and can approve a job up to `limit` dollars; anything over waits for an owner's OK.
   // Their cell (for the dashboard's "Text Joe") goes in the HELPER_PHONE script property, never here.
   HELPERS: { 'braunrealestatefw@gmail.com': { name: 'Joe', limit: 300 } },
-  // The contractor: signs in to /bids/ only, sees the houses sent to him (the same bid pages his links open) and nothing else.
+  // The contractor: signs in to /bids/ only, sees every deal (the same bid pages his links open) and nothing else.
   GC_LOGIN: { 'david@fortwaynepropertygroup.com': 'David' },
 
   // The OAuth client ID from Google Cloud (ends in .apps.googleusercontent.com). Must match
@@ -2247,14 +2247,14 @@ function shortcutIntake_(body) {
 
 function gcFor_(email) { return Object.prototype.hasOwnProperty.call(CONFIG.GC_LOGIN, email) ? CONFIG.GC_LOGIN[email] : ''; }
 
-/** The houses sent to the GC. Leads he hasn't been sent, passed and closed ones, and owner notes stay off it. */
+/** Every deal, with its status (Sam's call: David sees them all). Owner notes stay off it. */
 function getGcBids() {
   const email = currentEmail_(), name = gcFor_(email);
   if (!name && !isOwner_(email)) throw new Error('Not authorized.');
   const n = (v) => Number(v) || 0;
   return {
     me: name || CONFIG.OWNER_NAMES[email] || '', owner: !name, gc: CONFIG.GC_LOGIN[Object.keys(CONFIG.GC_LOGIN)[0]],
-    bids: readDeals_(dealsSheet_()).filter((d) => d.key && ['Sent to GC', 'Bid in', 'Offer made', 'Under contract'].indexOf(d.status) >= 0).map((d) => ({
+    bids: readDeals_(dealsSheet_()).filter((d) => d.key).map((d) => ({
       id: d.id, k: d.key, address: d.address, sqft: d.sqft, bedsBaths: d.bedsBaths, asking: d.asking, status: d.status, bidUpdated: d.bidUpdated,
       desk: !!d.deskAsk && !d.deskAt && !d.bidUpdated,
       total: REHAB.reduce((t, r) => t + n(d[r[0]]), 0) + d.extraLines.reduce((t, x) => t + n(x.value), 0),

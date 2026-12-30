@@ -48,11 +48,11 @@ T.submitBid('D1', 'secret', { kitchen: 38 });
 assert.deepStrictEqual(JSON.parse(JSON.stringify(T.dealForGc_('D1', 'secret').bidItems)), [{ item: 'Widget odd', qty: 3, price: 12.5 }, { item: 'Custom job', qty: 1, price: null }], 'an older page never wipes them');
 assert.ok(T.OWNER_EDITABLE.indexOf('bidItems') < 0);
 
-// His sign-in sees only what was sent to him, and each sign-in reaches only its own page.
+// His sign-in sees every deal but no owner notes, and each sign-in reaches only its own page.
 const ask = (session, action) => T.doPost({ postData: { contents: JSON.stringify({ action, session }) } });
 const DAVID = 'david@fortwaynepropertygroup.com', JOE = 'braunrealestatefw@gmail.com';
 T.updateDeal('D1', { status: 'New' });
-assert.deepStrictEqual(ask(DAVID, 'getGcBids').result.bids, [], 'a lead he wasn\'t sent stays hidden');
+assert.strictEqual(ask(DAVID, 'getGcBids').result.bids[0].status, 'New', 'he sees every deal');
 T.updateDeal('D1', { status: 'Sent to GC' });
 const list = ask(DAVID, 'getGcBids').result;
 assert.strictEqual(list.me, 'David'); assert.strictEqual(list.bids[0].total, 38);
