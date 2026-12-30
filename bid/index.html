@@ -41,6 +41,7 @@
   .sub { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
   .act { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; border-radius: 12px; padding: 11px 16px; font: 600 15px var(--sans); border: 0; cursor: pointer; background: rgba(255,255,255,.1); color: #fff; }
+  .act[hidden] { display: none; }
   .act.primary { background: var(--brass); color: var(--navy); }
   .act[disabled] { opacity: .5; cursor: default; }
 
@@ -165,12 +166,14 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
   <div class="top-in">
     <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="54" r="40" fill="none" stroke="currentColor" stroke-width="3.2"/><path fill="currentColor" d="M28 64 L38 58 L38 96 L28 96 Z M44 12 L56 4 L56 96 L44 96 Z M62 32 L72 25 L72 96 L62 96 Z"/></svg>
     <span><b>The Fund</b><small id="kind">Rehab bid</small></span>
+    <a class="act" id="back" href="../bids/" style="margin-left:auto" hidden>All bids</a>
   </div>
 </header>
 
 <main id="app"><p class="loading">Loading the house…</p></main>
 
 <script src="../portal-config.js?v=202611102010"></script>
+<script>if (/\/bids\//.test(document.referrer)) document.getElementById("back").hidden = false;</script>
 <script>
 (function () {
   var CFG = window.FUND_PORTAL || {};

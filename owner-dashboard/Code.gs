@@ -34,6 +34,8 @@ const CONFIG = {
   // else, take or pass each new one, and can approve a job up to `limit` dollars; anything over waits for an owner's OK.
   // Their cell (for the dashboard's "Text Joe") goes in the HELPER_PHONE script property, never here.
   HELPERS: { 'braunrealestatefw@gmail.com': { name: 'Joe', limit: 300 } },
+  // The contractor: signs in to /bids/ only, sees the houses sent to him (the same bid pages his links open) and nothing else.
+  GC_LOGIN: { 'david@fortwaynepropertygroup.com': 'David' },
 
   // The OAuth client ID from Google Cloud (ends in .apps.googleusercontent.com). Must match
   // GOOGLE_CLIENT_ID in portal-config.js. Not a secret: it only says which site the sign-in is for.
@@ -245,6 +247,8 @@ const HELPER_ACTIONS = {
   repairHelper: () => repairHelper,
   updateRepair: () => updateRepair,
 };
+// What the signed-in contractor (CONFIG.GC_LOGIN) may call. Owners may call it too.
+const GC_ACTIONS = { getGcBids: () => getGcBids };
 
 let REQ_EMAIL_ = ''; // the verified owner (or helper) for this request
 
@@ -323,15 +327,16 @@ function doPost(e) {
       dashCacheClear_();
       return json({ ok: true, result: repairRequest_(body) });
     }
-    const fn = OWNER_ACTIONS[body.action] || HELPER_ACTIONS[body.action];
+    const fn = OWNER_ACTIONS[body.action] || HELPER_ACTIONS[body.action] || GC_ACTIONS[body.action];
     if (!fn) return json({ ok: false, error: 'Unknown request.' });
     let email = verifySession_(body.session);
     const fresh = !email;
     if (fresh) email = verifyGoogleToken_(body.idToken);
     if (!email) return json({ ok: false, auth: true, error: 'Please sign in again.' });
     if (!isOwner_(email)) {
-      if (!helperFor_(email)) return json({ ok: false, auth: true, notOwner: true, email: email, error: email + ' isn\'t one of the owner accounts.' });
-      if (!HELPER_ACTIONS[body.action]) return json({ ok: false, error: 'This account is set up for the repairs page only: ' + CONFIG.SITE_URL + 'repairs/' });
+      const gc = !!gcFor_(email);
+      if (!helperFor_(email) && !gc) return json({ ok: false, auth: true, notOwner: true, email: email, error: email + ' isn\'t one of the owner accounts.' });
+      if (!(gc ? GC_ACTIONS : HELPER_ACTIONS)[body.action]) return json({ ok: false, error: 'This account is set up for one page only: ' + CONFIG.SITE_URL + (gc ? 'bids/' : 'repairs/') });
     }
     REQ_EMAIL_ = email;
     const args = Array.isArray(body.args) ? body.args : [];
@@ -2238,7 +2243,24 @@ function shortcutIntake_(body) {
   }
 }
 
-// ----- GC bid page (SITE_URL/bid/?bid=ID&k=KEY) -----
+// ----- GC bid page (SITE_URL/bid/?bid=ID&k=KEY) and his signed-in list of bids (SITE_URL/bids/) -----
+
+function gcFor_(email) { return Object.prototype.hasOwnProperty.call(CONFIG.GC_LOGIN, email) ? CONFIG.GC_LOGIN[email] : ''; }
+
+/** The houses sent to the GC. Leads he hasn't been sent, passed and closed ones, and owner notes stay off it. */
+function getGcBids() {
+  const email = currentEmail_(), name = gcFor_(email);
+  if (!name && !isOwner_(email)) throw new Error('Not authorized.');
+  const n = (v) => Number(v) || 0;
+  return {
+    me: name || CONFIG.OWNER_NAMES[email] || '', owner: !name, gc: CONFIG.GC_LOGIN[Object.keys(CONFIG.GC_LOGIN)[0]],
+    bids: readDeals_(dealsSheet_()).filter((d) => d.key && ['Sent to GC', 'Bid in', 'Offer made', 'Under contract'].indexOf(d.status) >= 0).map((d) => ({
+      id: d.id, k: d.key, address: d.address, sqft: d.sqft, bedsBaths: d.bedsBaths, asking: d.asking, status: d.status, bidUpdated: d.bidUpdated,
+      desk: !!d.deskAsk && !d.deskAt && !d.bidUpdated,
+      total: REHAB.reduce((t, r) => t + n(d[r[0]]), 0) + d.extraLines.reduce((t, x) => t + n(x.value), 0),
+    })),
+  };
+}
 
 function dealForGc_(id, key) {
   if (!id || !key) return null;

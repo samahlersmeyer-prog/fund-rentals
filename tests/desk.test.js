@@ -12,12 +12,13 @@ const sh = {
   }),
 };
 const ctx = vm.createContext({ console,
+  ContentService: { MimeType: {}, createTextOutput: (s) => ({ setMimeType: () => JSON.parse(s) }) },
   Utilities: { formatDate: () => '2026-12-18 14:00' }, Session: { getScriptTimeZone: () => 'UTC' },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
 });
 vm.runInContext(fs.readFileSync(__dirname + '/../owner-dashboard/Code.gs', 'utf8') +
-  '\n;dealsBook_ = () => ({ getSheetByName: (n) => (n === "GC Prices" ? PRICES : FAKE) }); compsFor_ = () => null; this.T = { dealForGc_, submitDesk, submitBid, updateDeal: (id, c) => writeDeal_(dealsSheet_(), 2, c), OWNER_EDITABLE };', Object.assign(ctx, { FAKE: sh, PRICES: { getLastRow: () => 3, getRange: () => ({ getValues: () => [['Kitchen', 'Widget', 'each', 12.5, 'note'], ['Paint', 'Custom job', 'job', '', '']] }) } }));
+  '\n;dealsBook_ = () => ({ getSheetByName: (n) => (n === "GC Prices" ? PRICES : FAKE) }); compsFor_ = () => null; verifySession_ = (s) => s || ""; dashCacheClear_ = () => {}; this.T = { dealForGc_, submitDesk, submitBid, doPost, updateDeal: (id, c) => writeDeal_(dealsSheet_(), 2, c), OWNER_EDITABLE };', Object.assign(ctx, { FAKE: sh, PRICES: { getLastRow: () => 3, getRange: () => ({ getValues: () => [['Kitchen', 'Widget', 'each', 12.5, 'note'], ['Paint', 'Custom job', 'job', '', '']] }) } }));
 const T = ctx.T, col = (h) => rows[1][rows[0].indexOf(h)];
 
 let d = T.dealForGc_('D1', 'secret');
@@ -46,3 +47,18 @@ assert.strictEqual(col('Bid items'), 'Widget odd | 3 | 12.5\nCustom job | 1 | ')
 T.submitBid('D1', 'secret', { kitchen: 38 });
 assert.deepStrictEqual(JSON.parse(JSON.stringify(T.dealForGc_('D1', 'secret').bidItems)), [{ item: 'Widget odd', qty: 3, price: 12.5 }, { item: 'Custom job', qty: 1, price: null }], 'an older page never wipes them');
 assert.ok(T.OWNER_EDITABLE.indexOf('bidItems') < 0);
+
+// His sign-in sees only what was sent to him, and each sign-in reaches only its own page.
+const ask = (session, action) => T.doPost({ postData: { contents: JSON.stringify({ action, session }) } });
+const DAVID = 'david@fortwaynepropertygroup.com', JOE = 'braunrealestatefw@gmail.com';
+T.updateDeal('D1', { status: 'New' });
+assert.deepStrictEqual(ask(DAVID, 'getGcBids').result.bids, [], 'a lead he wasn\'t sent stays hidden');
+T.updateDeal('D1', { status: 'Sent to GC' });
+const list = ask(DAVID, 'getGcBids').result;
+assert.strictEqual(list.me, 'David'); assert.strictEqual(list.bids[0].total, 38);
+assert.ok(!JSON.stringify(list).includes('owners only'), 'owner notes stay private');
+for (const a of ['getDashboardData', 'getRepairs', 'updateDeal']) assert.strictEqual(ask(DAVID, a).ok, false, a);
+assert.strictEqual(ask(JOE, 'getGcBids').ok, false);
+assert.strictEqual(ask('stranger@example.com', 'getGcBids').notOwner, true);
+assert.strictEqual(ask('constructor', 'getGcBids').ok, false);
+assert.strictEqual(ask('sam.ahlersmeyer@gmail.com', 'getGcBids').result.owner, true);
