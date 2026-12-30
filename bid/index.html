@@ -41,6 +41,7 @@
   .sub { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
   .act { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; border-radius: 12px; padding: 11px 16px; font: 600 15px var(--sans); border: 0; cursor: pointer; background: rgba(255,255,255,.1); color: #fff; }
+  .act[hidden] { display: none; }
   .act.primary { background: var(--brass); color: var(--navy); }
   .act[disabled] { opacity: .5; cursor: default; }
 
@@ -117,6 +118,25 @@
   .ctab td { vertical-align: top; } .ctab td:first-child { font-weight: 600; }
   .cond { font-weight: 600; } .cond.renovated { color: var(--pos); } .cond.asis { color: var(--neg); }
   .line[hidden] { display: none; }
+  /* his own price list, tucked under each line */
+  .has-parts > .line { border-bottom: 0; padding-bottom: 2px; }
+  .parts { border-bottom: 1px solid var(--line); }
+  .parts summary { cursor: pointer; display: flex; align-items: center; min-height: 44px; font-weight: 600; font-size: 14.5px; color: var(--muted); list-style: none; }
+  .parts summary::-webkit-details-marker { display: none; }
+  .parts summary::before { content: "+"; width: 20px; font-size: 19px; }
+  .parts[open] summary::before { content: "−"; }
+  .part { border-top: 1px solid var(--line); }
+  .part:last-child { margin-bottom: 10px; }
+  .part-add { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 0; border: 0; background: none; text-align: left; font: 500 15.5px/1.3 var(--sans); cursor: pointer; }
+  .part-add small { flex: none; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .part-on { background: var(--paper); border-radius: 12px; padding: 4px 12px 12px; margin: 8px 0; }
+  .part-top { display: flex; align-items: center; justify-content: space-between; font-weight: 600; font-size: 15.5px; line-height: 1.3; }
+  .part-top button { flex: none; background: none; border: 0; cursor: pointer; color: var(--muted); font-size: 22px; line-height: 1; min-width: 44px; min-height: 44px; margin-right: -12px; }
+  .part-on .m { margin: 0 0 8px; }
+  .part-math { display: grid; grid-template-columns: 1fr 1fr minmax(70px, auto); gap: 8px; align-items: end; }
+  .part-math label { font-size: 13px; color: var(--muted); min-width: 0; }
+  .part-math input { display: block; width: 100%; margin-top: 3px; border: 1px solid var(--line); border-radius: 11px; padding: 10px; font: 600 16px var(--sans); color: var(--ink); background: #fff; font-variant-numeric: tabular-nums; }
+  .part-math b { text-align: right; padding-bottom: 11px; font-variant-numeric: tabular-nums; }
   /* desk review: photos and three taps */
   .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .shots a { color: var(--muted); font-size: 13px; line-height: 1.3; text-decoration: none; }
@@ -146,12 +166,14 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
   <div class="top-in">
     <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="54" r="40" fill="none" stroke="currentColor" stroke-width="3.2"/><path fill="currentColor" d="M28 64 L38 58 L38 96 L28 96 Z M44 12 L56 4 L56 96 L44 96 Z M62 32 L72 25 L72 96 L62 96 Z"/></svg>
     <span><b>The Fund</b><small id="kind">Rehab bid</small></span>
+    <a class="act" id="back" href="../bids/" style="margin-left:auto" hidden>All bids</a>
   </div>
 </header>
 
 <main id="app"><p class="loading">Loading the house…</p></main>
 
 <script src="../portal-config.js?v=202611102010"></script>
+<script>if (/\/bids\//.test(document.referrer)) document.getElementById("back").hidden = false;</script>
 <script>
 (function () {
   var CFG = window.FUND_PORTAL || {};
@@ -173,12 +195,13 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
     var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]; }); };
     var money = function (n) { return "$" + Math.round(n).toLocaleString("en-US"); };
     // "$4,500" and "4.5k" both work. Returns null for blank, NaN for anything that isn't a number.
-    var numIn = function (v) {
+    var decIn = function (v) {
       var s = String(v == null ? "" : v).replace(/[$,\s]/g, "").toLowerCase();
       if (!s) return null;
       var m = /^(\d*\.?\d+)(k)?$/.exec(s);
-      return m ? Math.round(parseFloat(m[1]) * (m[2] ? 1e3 : 1)) : NaN;
+      return m ? parseFloat(m[1]) * (m[2] ? 1e3 : 1) : NaN;
     };
+    var numIn = function (v) { var n = decIn(v); return n === null ? null : Math.round(n); };
 
     // Runs on our planned offer (saved on the deal, or ?offer=110000 in the link), else the asking price.
     var offer = numIn(q.get("offer")) || D.offer || 0;
@@ -331,10 +354,31 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       (D.address ? '<a class="act" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(D.address) + '" target="_blank" rel="noopener">Map</a>' : "") + "</div></section>";
 
     h += '<form class="card" id="bid" novalidate>' + budgetHtml(D);
-    h += '<h2 id="yours" style="scroll-margin-top:12px">Your numbers</h2><p class="sub">Ballpark is fine. Leave a line blank if it doesn\'t need work. To add something that isn\'t listed, go to <b>Add a line</b> below. You can come back to this link and change them any time.</p>';
+    // His price list, grouped by our bid lines. A saved item that's since left the list keeps its place under Misc.
+    var prices = (D.prices || []).slice(), on = {};
+    (D.bidItems || []).forEach(function (b) {
+      var i = prices.findIndex(function (p) { return p.item === b.item; });
+      if (i < 0) i = prices.push({ line: "Misc/Contingency", item: b.item, unit: "each", price: b.price }) - 1;
+      on[i] = { qty: b.qty, price: b.price };
+    });
+    var show2 = function (n) { return n == null ? "" : Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 }); };
+    var amount = function (s) { return Math.round((decIn(s.qty) || 0) * (decIn(s.price) || 0)); };
+    function partHtml(i) {
+      var p = prices[i], s = on[i];
+      if (!s) return '<button type="button" class="part-add"><span>' + esc(p.item) + "</span><small>" + (p.price == null ? "your price" : "$" + (p.price % 1 ? p.price.toFixed(2) : show2(p.price)) + (p.unit ? " / " + esc(p.unit.replace(" floor area", "")) : "")) + "</small></button>";
+      return '<div class="part-on"><div class="part-top"><span>' + esc(p.item) + '</span><button type="button" class="part-rm" aria-label="Remove ' + esc(p.item) + '">×</button></div>' +
+        (p.note ? '<p class="m">' + esc(p.note) + "</p>" : "") +
+        '<div class="part-math"><label>How many' + (p.unit ? " (" + esc(p.unit) + ")" : "") + '<input data-part="qty" type="text" inputmode="decimal" autocomplete="off" value="' + show2(s.qty) + '"></label>' +
+        '<label>Price each<input data-part="price" type="text" inputmode="decimal" autocomplete="off" value="' + show2(s.price) + '"></label><b>' + money(amount(s)) + "</b></div></div>";
+    }
+    function partsHtml(line) {
+      var list = prices.map(function (p, i) { return p.line === line ? '<div class="part" data-i="' + i + '">' + partHtml(i) + "</div>" : ""; }).join("");
+      return list && '<details class="parts"><summary>Use my prices</summary>' + list + "</details>";
+    }
+    h += '<h2 id="yours" style="scroll-margin-top:12px">Your numbers</h2><p class="sub">' + (prices.length ? 'Tap <b>Use my prices</b> to build a line from your price list, or type one total. ' : "") + 'Ballpark is fine. Leave a line blank if it doesn\'t need work. To add something that isn\'t listed, go to <b>Add a line</b> below. You can come back to this link and change them any time.</p>';
     h += (D.rehab || []).map(function (r) {
-      var v = D[r[0]];
-      return '<div class="line"><label for="f-' + r[0] + '">' + esc(r[1]) + '</label><span class="money"><span>$</span><input id="f-' + r[0] + '" data-k="' + r[0] + '" type="text" inputmode="decimal" autocomplete="off" value="' + (v == null ? "" : esc(Number(v).toLocaleString("en-US"))) + '"></span></div>';
+      var v = D[r[0]], parts = partsHtml(r[1]);
+      return '<div' + (parts ? ' class="has-parts"' : "") + '><div class="line"><label for="f-' + r[0] + '">' + esc(r[1]) + '</label><span class="money"><span>$</span><input id="f-' + r[0] + '" data-k="' + r[0] + '" type="text" inputmode="decimal" autocomplete="off" value="' + (v == null ? "" : esc(Number(v).toLocaleString("en-US"))) + '"></span></div>' + parts + "</div>";
     }).join("");
     h += '<div id="custom-lines"></div>';
     h += '<div class="adds" id="adds"><b>Add a line</b><div>' +
@@ -354,27 +398,65 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
         if (n !== null && isNaN(n)) { bad = bad || (el.hasAttribute("data-x") ? nameOf(el) || "the line you added" : el.closest(".line").querySelector("label").textContent); return; }
         if (el.hasAttribute("data-x")) {
           // A number with no name still counts in the total, so it must reach the sheet too.
-          if (nameOf(el) || n) bid.extraLines.push({ label: nameOf(el) || "Other", value: n });
+          if (n || (nameOf(el) && !el.closest("[data-ours]"))) bid.extraLines.push({ label: nameOf(el) || "Other", value: n });
         }
         else bid[el.getAttribute("data-k")] = n === null ? "" : n;
         total += n || 0;
+      });
+      if (prices.length) bid.bidItems = Object.keys(on).map(function (i) {
+        var s = on[i], qty = decIn(s.qty), price = decIn(s.price);
+        if (isNaN(qty) || isNaN(price)) bad = bad || prices[i].item;
+        return { item: prices[i].item, qty: qty, price: price };
       });
       return { bid: bid, total: total, bad: bad };
     }
     // Extra lines beyond the standard ones. Sam or Jack may have started some; the GC can add more.
     var customCount = 0;
-    function addCustomLine(label, val) {
+    function addCustomLine(label, val, ours) {
       var id = "x-" + customCount++;
       var row = document.createElement("div");
       row.className = "line";
       row.innerHTML = '<input class="name" type="text" maxlength="60" autocomplete="off" aria-label="What it\'s for" placeholder="What is it?" value="' + esc(label) + '">' +
         '<button type="button" class="rm" aria-label="Remove this line">×</button>' +
         '<span class="money"><span>$</span><input id="' + id + '" data-x aria-label="Cost" type="text" inputmode="decimal" autocomplete="off" value="' + (val == null ? "" : esc(Number(val).toLocaleString("en-US"))) + '"></span>';
-      row.querySelector(".rm").addEventListener("click", function () { row.remove(); showTotal(); });
-      $("custom-lines").appendChild(row);
+      var box = document.createElement("div"), parts = document.querySelector('.has-parts[data-for="' + label + '"]') ? "" : partsHtml(label);
+      box.appendChild(row);
+      if (parts) { box.className = "has-parts"; box.dataset.for = label; box.insertAdjacentHTML("beforeend", parts); }
+      if (ours) box.dataset.ours = "";
+      row.querySelector(".rm").addEventListener("click", function () {
+        [].forEach.call(box.querySelectorAll("[data-i]"), function (el) { delete on[el.dataset.i]; });
+        box.remove(); showTotal();
+      });
+      $("custom-lines").appendChild(box);
       return row;
     }
     (D.extraLines || []).forEach(function (p) { if (p.label) addCustomLine(p.label, p.value); });
+    // Lines only his price list has (Doors, Drywall) are there from the start; left blank, they aren't sent.
+    prices.forEach(function (p) {
+      if ((D.rehab || []).some(function (x) { return x[1] === p.line; }) || document.querySelector('[data-for="' + p.line + '"]')) return;
+      addCustomLine(p.line, null, true);
+    });
+
+    // The items he picks fill in the line's total. He can still type over it, and taking every item off brings back what was there.
+    function sumParts(box, fill) {
+      var ids = [].map.call(box.querySelectorAll("[data-i]"), function (el) { return el.dataset.i; }).filter(function (i) { return on[i]; });
+      var sum = ids.reduce(function (t, i) { return t + amount(on[i]); }, 0), cost = box.querySelector("[data-k], [data-x]");
+      if (fill) { if (box.flat == null) box.flat = cost.value; cost.value = sum ? sum.toLocaleString("en-US") : box.flat; }
+      box.querySelector("summary").textContent = ids.length ? ids.length + (ids.length === 1 ? " item" : " items") + " from my prices: " + money(sum) : "Use my prices";
+    }
+    [].forEach.call(document.querySelectorAll(".has-parts"), function (box) { sumParts(box); });
+    $("bid").addEventListener("click", function (e) {
+      var el = e.target.closest(".part"), b = e.target.closest(".part-add, .part-rm");
+      if (!el || !b) return;
+      var i = el.dataset.i, p = prices[i];
+      if (on[i]) delete on[i];
+      // Square-foot items start at the house's size, and one-off items at 1. Hours and trim lengths are his call.
+      else on[i] = { qty: /^sq ft/.test(p.unit) ? D.sqft || null : /hour|linear/.test(p.unit) ? null : 1, price: p.price };
+      el.innerHTML = partHtml(i);
+      sumParts(el.closest(".has-parts"), true); showTotal();
+      var blank = [].filter.call(el.querySelectorAll("input"), function (x) { return !x.value; })[0];
+      (blank || el.querySelector("button")).focus();
+    });
 
     // One tap adds the line. A named one goes straight to the number; "Something else" asks for its name first.
     $("adds").addEventListener("click", function (e) {
@@ -412,6 +494,13 @@ button:not(:disabled), .act, .btn, summary { transition: transform 120ms cubic-b
       vs.textContent = t <= B.max ? money(B.max - t) + " under budget" : money(t - B.max) + " over budget";
     }
     showTotal();
+    $("bid").addEventListener("input", function (e) {
+      var k = e.target.getAttribute("data-part"), el = e.target.closest(".part");
+      if (!k) return;
+      on[el.dataset.i][k] = e.target.value;
+      el.querySelector(".part-math b").textContent = money(amount(on[el.dataset.i]));
+      sumParts(el.closest(".has-parts"), true); showTotal();
+    });
     document.addEventListener("input", function (e) { if (e.target.hasAttribute && (e.target.hasAttribute("data-k") || e.target.hasAttribute("data-x"))) showTotal(); });
 
     if (D.preview) { $("send").disabled = true; $("send").textContent = "Sending is off in preview"; }

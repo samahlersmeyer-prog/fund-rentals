@@ -1,7 +1,7 @@
 // Every page opens without a crash and fits the screen (no sideways scroll) on a phone and an iPad.
 import { test, expect } from '@playwright/test';
 
-for (const path of ['/', '/owners.html', '/tenants.html', '/dashboard/', '/repairs/', '/bid/']) {
+for (const path of ['/', '/owners.html', '/tenants.html', '/dashboard/', '/repairs/', '/bid/', '/bids/']) {
   test(`${path} loads cleanly`, async ({ page }) => {
     const crashes = [];
     page.on('pageerror', (e) => crashes.push(e.message));
