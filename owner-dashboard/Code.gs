@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-22a';
+const CODE_VERSION = '2026-12-30a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -1913,8 +1913,12 @@ const DEAL_FIELDS = [
   ['offer', 'Our offer', 'n'], ['deskPhotos', 'Desk photos'], ['deskAsk', 'Desk question'], ['deskReview', 'Desk review'], ['deskAt', 'Desk review at'],
   // County assessed value: property tax as a rental is TAX_RATE of this.
   ['assessed', 'Assessed', 'n'],
+  // How the GC built his numbers from his own price list, one per line: "Item | quantity | price each".
+  ['bidItems', 'Bid items'],
 ]);
-const OWNER_EDITABLE = DEAL_FIELDS.map((f) => f[0]).filter((k) => ['id', 'key', 'added', 'by', 'lead', 'bidUpdated', 'deskReview', 'deskAt'].indexOf(k) < 0);
+// The GC's price list: Bid line | Item | Unit | Price | Note. His rates are private, so they live in this tab and never in this public repo.
+const GC_PRICES_TAB = 'GC Prices';
+const OWNER_EDITABLE = DEAL_FIELDS.map((f) => f[0]).filter((k) => ['id', 'key', 'added', 'by', 'lead', 'bidUpdated', 'deskReview', 'deskAt', 'bidItems'].indexOf(k) < 0);
 
 function dealsData_() {
   const base = { bidUrl: CONFIG.SITE_URL + 'bid/', gcPhone: prop_('GC_PHONE'), claude: !!prop_('ANTHROPIC_API_KEY'), intake: !!prop_('INTAKE_KEY'), statuses: DEAL_STATUSES, rehab: REHAB, rehabExtra: REHAB_EXTRA, gcName: prop_('GC_NAME') || 'David', rates: CONFIG.REHAB_PER_SQFT, rentcast: !!prop_('RENTCAST_API_KEY'), rentcastUsed: rentcastUsed_(), rentcastLimit: CONFIG.RENTCAST_MONTHLY_LIMIT, compRadius: CONFIG.COMP_RADIUS_MILES };
@@ -2028,6 +2032,7 @@ function readDeals_(sh) {
     // Older rows: the sheet turned "3/1" into a date. Read beds/baths back out of the lead text instead.
     if (/^\d{4}-\d{2}-\d{2}$/.test(d.bedsBaths)) d.bedsBaths = (d.lead && parseLeadRules_(d.lead).bedsBaths) || '';
     d.extraLines = textToLines_(d.extraLines);
+    d.bidItems = textToItems_(d.bidItems);
     d.star = /^true$/i.test(d.star);
     return d;
   }).filter((d) => d.id).reverse(); // newest first
@@ -2055,6 +2060,7 @@ function cellValue_(field, val) {
   if (field === 'star') return val === true || /^true$/i.test(val);
   if (field === 'rehabLevel') return CONFIG.REHAB_PER_SQFT[val] ? val : '';
   if (field === 'extraLines') return cellText_(linesToText_(val));
+  if (field === 'bidItems') return cellText_(cleanItems_(val).map((x) => [x.item, x.qty == null ? '' : x.qty, x.price == null ? '' : x.price].join(' | ')).join('\n'));
   if (field === 'photoLink') return /^https?:\/\//i.test(String(val || '').trim()) ? String(val).trim().slice(0, 1000) : '';
   return cellText_(String(val == null ? '' : val).slice(0, field === 'lead' ? 5000 : 2000));
 }
@@ -2081,6 +2087,22 @@ function textToLines_(t) {
     const v = ln.slice(i + 1).replace(/[$,\s]/g, '');
     return { label: ln.slice(0, i).trim(), value: v === '' || isNaN(+v) ? null : +v };
   }).filter((x) => x.label);
+}
+
+function cleanItems_(val) {
+  const n = (v) => { const x = v === '' || v == null ? NaN : Number(v); return isFinite(x) ? Math.max(0, Math.min(5e6, Math.round(x * 100) / 100)) : null; };
+  return (Array.isArray(val) ? val : []).slice(0, 150)
+    .map((x) => ({ item: String((x && x.item) || '').replace(/[\s|]+/g, ' ').trim().slice(0, 80), qty: n(x && x.qty), price: n(x && x.price) }))
+    .filter((x) => x.item);
+}
+function textToItems_(t) {
+  return cleanItems_(String(t || '').split('\n').map((ln) => { const p = ln.split('|').map((x) => x.trim()); return { item: p[0], qty: p[1], price: p[2] }; }));
+}
+function gcPrices_() {
+  const sh = dealsBook_(GC_PRICES_TAB).getSheetByName(GC_PRICES_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().filter((r) => r[0] && r[1])
+    .map((r) => ({ line: String(r[0]).trim(), item: String(r[1]).trim(), unit: String(r[2]).trim(), price: r[3] === '' ? null : num_(r[3]), note: String(r[4]).trim() }));
 }
 
 function writeDeal_(sh, row, changes) {
@@ -2229,6 +2251,7 @@ function dealForGc_(id, key) {
     from: d.from, asking: d.asking, offer: d.offer, arv: d.arv, lead: d.lead,
     deskPhotos: d.deskPhotos, deskAsk: d.deskAsk, deskReview: d.deskReview, deskAt: d.deskAt,
     gcNotes: d.gcNotes, bidUpdated: d.bidUpdated, rehab: REHAB, rehabExtra: REHAB_EXTRA, extraLines: d.extraLines,
+    prices: gcPrices_(), bidItems: d.bidItems,
     budget: rehabBudget_(d),
     comps: compsFor_(d),
     appraisal: d.apprEst ? { est: d.apprEst, safe: d.apprSafe || null, odds: d.apprOdds == null ? null : d.apprOdds } : null,
@@ -2264,6 +2287,7 @@ function submitBid(id, key, bid) {
     const changes = {};
     REHAB.forEach((r) => { const v = bid ? bid[r[0]] : ''; changes[r[0]] = v === '' || v == null ? '' : Math.max(0, Math.min(5e6, num_(v))); });
     changes.extraLines = cleanLines_(bid && bid.extraLines);
+    if (bid && bid.bidItems) changes.bidItems = bid.bidItems; // a page opened before the price list existed doesn't send any
     changes.gcNotes = String((bid && bid.gcNotes) || '').slice(0, 2000);
     writeDeal_(sh, row, changes);
     const cols = dealCols_(sh);

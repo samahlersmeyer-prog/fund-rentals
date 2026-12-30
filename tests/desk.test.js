@@ -17,7 +17,7 @@ const ctx = vm.createContext({ console,
   PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
 });
 vm.runInContext(fs.readFileSync(__dirname + '/../owner-dashboard/Code.gs', 'utf8') +
-  '\n;dealsBook_ = () => ({ getSheetByName: () => FAKE }); compsFor_ = () => null; this.T = { dealForGc_, submitDesk, updateDeal: (id, c) => writeDeal_(dealsSheet_(), 2, c), OWNER_EDITABLE };', Object.assign(ctx, { FAKE: sh }));
+  '\n;dealsBook_ = () => ({ getSheetByName: (n) => (n === "GC Prices" ? PRICES : FAKE) }); compsFor_ = () => null; this.T = { dealForGc_, submitDesk, submitBid, updateDeal: (id, c) => writeDeal_(dealsSheet_(), 2, c), OWNER_EDITABLE };', Object.assign(ctx, { FAKE: sh, PRICES: { getLastRow: () => 3, getRange: () => ({ getValues: () => [['Kitchen', 'Widget', 'each', 12.5, 'note'], ['Paint', 'Custom job', 'job', '', '']] }) } }));
 const T = ctx.T, col = (h) => rows[1][rows[0].indexOf(h)];
 
 let d = T.dealForGc_('D1', 'secret');
@@ -37,3 +37,12 @@ assert.strictEqual(col('Status'), 'Sent to GC');
 assert.strictEqual(col('Kitchen'), 3700, 'rehab lines untouched');
 assert.ok(!T.OWNER_EDITABLE.includes('deskReview'));
 console.log('desk review: all good');
+
+// The GC's price list reaches his page, and the items he picks are saved and read back.
+d = T.dealForGc_('D1', 'secret');
+assert.deepStrictEqual(JSON.parse(JSON.stringify(d.prices)), [{ line: 'Kitchen', item: 'Widget', unit: 'each', price: 12.5, note: 'note' }, { line: 'Paint', item: 'Custom job', unit: 'job', price: null, note: '' }]);
+T.submitBid('D1', 'secret', { kitchen: 38, bidItems: [{ item: 'Widget | odd', qty: 3, price: 12.5 }, { item: 'Custom job', qty: 1, price: null }] });
+assert.strictEqual(col('Bid items'), 'Widget odd | 3 | 12.5\nCustom job | 1 | ');
+T.submitBid('D1', 'secret', { kitchen: 38 });
+assert.deepStrictEqual(JSON.parse(JSON.stringify(T.dealForGc_('D1', 'secret').bidItems)), [{ item: 'Widget odd', qty: 3, price: 12.5 }, { item: 'Custom job', qty: 1, price: null }], 'an older page never wipes them');
+assert.ok(T.OWNER_EDITABLE.indexOf('bidItems') < 0);

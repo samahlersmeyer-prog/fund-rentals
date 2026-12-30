@@ -1251,6 +1251,8 @@
       '</span><span class="m">Quick estimate per sq ft, used until the lines below have numbers.</span></div>';
     s += '<div class="fields rehab">' + (DEALS.rehab || []).map(function (r) { return fld(r[0], r[1], d[r[0]], "n"); }).join("") + "</div>";
     if (d.gcNotes) s += '<p class="lead-raw"><b>GC notes:</b> ' + esc(d.gcNotes) + "</p>";
+    if ((d.bidItems || []).length) s += '<p class="lead-raw"><b>How he priced it:</b>\n' + d.bidItems.map(function (x) {
+      return esc(x.item) + (x.qty != null && x.price != null ? ": " + x.qty.toLocaleString("en-US") + " × $" + x.price.toLocaleString("en-US") + " = $" + Math.round(x.qty * x.price).toLocaleString("en-US") : ""); }).join("\n") + "</p>";
 
     // Extra lines beyond the standard ones. The GC sees and can change these on the bid link.
     s += '<div class="prefill-lines">' + (d.extraLines || []).map(extraRow).join("") + "</div>";
@@ -2793,7 +2795,7 @@
 
   // ---------- Returns, debt and reserves (Money) · Growth plan, good habits and Connections (Growth) ----------
   // The math lives in finance.js (tested in tests/finance.test.js); these only draw it.
-  var SERVER_VERSION = "2026-12-22a"; // must match CODE_VERSION in owner-dashboard/Code.gs
+  var SERVER_VERSION = "2026-12-30a"; // must match CODE_VERSION in owner-dashboard/Code.gs
   var F = window.FundFinance;
   var pct1 = function (n) { return n == null || !isFinite(n) ? "—" : (Math.round(n * 1000) / 10) + "%"; };
   var x2 = function (n) { return n == null || !isFinite(n) ? "—" : n.toFixed(2) + "×"; };
