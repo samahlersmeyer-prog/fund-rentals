@@ -16,7 +16,7 @@
 
 // Bumped on every change to this file. The dashboard compares it with the version it expects, so a
 // server that's behind the repo (the auto-deploy skipped, or a paste was missed) shows up on the Connections check.
-const CODE_VERSION = '2026-12-30a';
+const CODE_VERSION = '2027-01-01a';
 
 const CONFIG = {
   // The 2026 Profit & Loss sheet: the long ID in its URL, between /d/ and /edit.
@@ -1848,10 +1848,27 @@ function readOpsBlock_(ss, headRe) {
 
 // What we call each home. Shown only on the owner dashboard (the public site keeps listings.json names).
 const UNIT_NICKNAMES = { 'addison-a': 'Big Addy', 'addison-b': 'Little Addy', 'bluffton-a': 'OG Bluffton', 'bluffton-b': 'Yellow Bluffton' };
-/** "3418 Addison Ave · Little Addy", "1710 3rd St · Apt 1": street address, the unit, and our nickname. */
+/** "100 Elm Ave · Little Addy", "100 Oak St · Apt 1": street address, the unit, and our nickname. */
 function unitLabel_(p) {
   const part = (String(p.name || '').split(' · ')[1] || '').replace(/^Home [A-Z]$/, '');
   return [[p.number, p.street].filter(Boolean).join(' ') || p.name, part, UNIT_NICKNAMES[p.id]].filter(Boolean).join(' · ');
+}
+
+/**
+ * listings.json is public, so leased homes have no house number there. This fills each one in from the
+ * HOUSE_NUMBERS script property, and saves any number the file does show so it's known after the home is leased.
+ */
+function fillHouseNumbers_(props) {
+  const store = PropertiesService.getScriptProperties();
+  let saved = {};
+  try { saved = JSON.parse(store.getProperty('HOUSE_NUMBERS') || '{}') || {}; } catch (e) { /* unreadable: start over */ }
+  let changed = false;
+  props.forEach((p) => {
+    if (p.number && saved[p.id] !== String(p.number)) { saved[p.id] = String(p.number); changed = true; }
+    p.number = p.number || saved[p.id] || '';
+  });
+  if (changed) store.setProperty('HOUSE_NUMBERS', JSON.stringify(saved));
+  return props;
 }
 
 function readListings_(ss) {
@@ -1867,7 +1884,7 @@ function readListings_(ss) {
       // Sam and Jack: copied on every tenant text and email so no conversation is one-on-one.
       owners: owners,
       // Homes marked "fund": false on the site (Highgate, Sam's dad's house) stay out of the Fund's numbers.
-      units: (d.properties || []).filter((p) => p.fund !== false).map((p) => ({
+      units: fillHouseNumbers_(d.properties || []).filter((p) => p.fund !== false).map((p) => ({
         id: p.id,
         name: unitLabel_(p),
         address: [p.number, p.street].filter(Boolean).join(' '),
@@ -4111,8 +4128,10 @@ function getHealth() {
   check('Rentals site (listings.json)', () => {
     const res = UrlFetchApp.fetch(CONFIG.LISTINGS_URL + '?t=' + Date.now(), { muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) return ['fail', 'HTTP ' + res.getResponseCode()];
-    const p = JSON.parse(res.getContentText()).properties || [];
-    return ['ok', p.length + ' homes, ' + p.filter((x) => x.status !== 'leased').length + ' open'];
+    const p = fillHouseNumbers_(JSON.parse(res.getContentText()).properties || []);
+    const missing = p.filter((x) => !x.number).map((x) => x.name);
+    if (missing.length) return ['warn', 'No house number saved for ' + missing.join(', ') + '. Add it to HOUSE_NUMBERS in Script Properties'];
+    return ['ok', p.length + ' homes, ' + p.filter((x) => x.status !== 'leased').length + ' open, all house numbers saved'];
   });
   check('Google sign-in', () => {
     // This request already passed sign-in; also make sure Google's token checker answers.
