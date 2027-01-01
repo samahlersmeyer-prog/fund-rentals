@@ -27,7 +27,7 @@ function fakeSheet(rows) {
 }
 
 const notes = fakeSheet([['Unit ID', 'Unit', 'Note', 'Status', 'Added by', 'Added on', 'Updated'], ['u1', 'Violet', 'Leaky sink', 'Open', 'Quo line', '2026-12-01', '2026-12-01']]);
-const tenants = fakeSheet([['Unit ID', 'Unit', 'Tenant', 'Phone'], ['u1', 'Violet', 'Nick Horn', '(260) 555-0101']]);
+const tenants = fakeSheet([['Unit ID', 'Unit', 'Tenant', 'Phone'], ['u1', 'Violet', 'Pat Example', '(260) 555-0101']]);
 const props = { NOTES_V2: '1' };
 const cache = {};
 const ss = { getSheetByName: (n) => ({ 'Owner Rental Notes': notes, 'Owner Tenants': tenants })[n] || null, insertSheet: () => fakeSheet([]) };
@@ -38,14 +38,14 @@ const stubs = {
   Session: { getScriptTimeZone: () => 'UTC' },
   CacheService: { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => { cache[k] = v; } }) },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-  UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ properties: [{ id: 'u1', name: 'Violet', number: '444', street: 'Violet', status: 'leased' }] }) }) },
+  UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ properties: [{ id: 'u1', name: 'Violet', number: '100', street: 'Violet', status: 'leased' }] }) }) },
   console,
 };
 const ctx = vm.createContext(stubs);
 vm.runInContext(fs.readFileSync(__dirname + '/../owner-dashboard/Code.gs', 'utf8') +
   '\n;this.T = { getRepairs, repairHelper, updateRepair, repairRequest_, setEmail: (e) => { REQ_EMAIL_ = e; } };', ctx);
 // Stand-ins for the sheet helpers this test doesn't cover.
-vm.runInContext('pnl_ = () => SpreadsheetApp.openById(); readTenants_ = () => [{ unitId: "u1", unit: "Violet", name: "Nick Horn", phone: "(260) 555-0101" }]; readListings_ = () => ({ units: [{ id: "u1", address: "444 Violet" }] }); readOwnerTeam_ = () => [];', ctx);
+vm.runInContext('pnl_ = () => SpreadsheetApp.openById(); readTenants_ = () => [{ unitId: "u1", unit: "Violet", name: "Pat Example", phone: "(260) 555-0101" }]; readListings_ = () => ({ units: [{ id: "u1", address: "100 Violet" }] }); readOwnerTeam_ = () => [];', ctx);
 const T = ctx.T;
 const same = (a, b, msg) => assert.strictEqual(JSON.stringify(a), JSON.stringify(b), msg); // objects from the vm aren't the same realm
 const row = 2; // a plain row number is accepted (no fingerprint)
@@ -96,7 +96,7 @@ assert.throws(() => T.repairRequest_({ phone: '555', text: 'Door sticks' }), /ar
 const before = notes.rows.length;
 same(T.repairRequest_({ phone: '2605550101', trade: 'Plumbing', text: '=Toilet runs', enter: 'yes', times: 'after 4' }), { matched: true });
 const filed = notes.rows[before];
-assert.strictEqual(filed[2], "Nick says: =Toilet runs");
+assert.strictEqual(filed[2], "Pat says: =Toilet runs");
 assert.strictEqual(filed[7], 'Asked');
 assert.strictEqual(filed[8], 'Plumbing');
 assert.match(filed[12], /OK to enter.*after 4/);
